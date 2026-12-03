@@ -9,8 +9,10 @@ use feagi_agent::command_and_control::agent_registration_message::{
     AgentRegistrationMessage, DeregistrationResponse, RegistrationResponse,
 };
 use feagi_io::traits_and_enums::client::{
-    FeagiClient, FeagiClientRequester, FeagiClientRequesterProperties,
+    FeagiClient, FeagiClientPusher, FeagiClientPusherProperties, FeagiClientRequester,
+    FeagiClientRequesterProperties,
 };
+use feagi_io::FeagiNetworkError;
 use std::collections::{HashMap, VecDeque};
 
 /// Heartbeat interval used by every test; all waits are multiples of it.
@@ -536,6 +538,85 @@ fn disconnect_clears_a_stale_heartbeat_error() {
         .last_heartbeat_error = Some("old session".to_string());
     handle.disconnect().expect("disconnect");
     assert_eq!(handle.last_heartbeat_error().expect("read"), None);
+}
+
+/// Sensory pusher whose disconnect fails after the command channel has already moved.
+struct DisconnectFailPusher {
+    state: FeagiEndpointState,
+}
+
+struct DisconnectFailPusherProperties;
+
+impl FeagiClient for DisconnectFailPusher {
+    fn poll(&mut self) -> &FeagiEndpointState {
+        &self.state
+    }
+
+    fn request_connect(&mut self) -> Result<(), FeagiNetworkError> {
+        self.state = FeagiEndpointState::ActiveWaiting;
+        Ok(())
+    }
+
+    fn request_disconnect(&mut self) -> Result<(), FeagiNetworkError> {
+        Err(FeagiNetworkError::CannotDisconnect(
+            "sensory disconnect failed".to_string(),
+        ))
+    }
+
+    fn confirm_error_and_close(&mut self) -> Result<(), FeagiNetworkError> {
+        self.state = FeagiEndpointState::Inactive;
+        Ok(())
+    }
+
+    fn get_endpoint_target(&self) -> TransportProtocolEndpoint {
+        endpoint()
+    }
+}
+
+impl FeagiClientPusher for DisconnectFailPusher {
+    fn publish_data(&mut self, _data: &[u8]) -> Result<(), FeagiNetworkError> {
+        Ok(())
+    }
+
+    fn as_boxed_pusher_properties(&self) -> Box<dyn FeagiClientPusherProperties> {
+        Box::new(DisconnectFailPusherProperties)
+    }
+}
+
+impl FeagiClientPusherProperties for DisconnectFailPusherProperties {
+    fn as_boxed_client_pusher(&self) -> Box<dyn FeagiClientPusher> {
+        Box::new(DisconnectFailPusher {
+            state: FeagiEndpointState::ActiveWaiting,
+        })
+    }
+
+    fn get_endpoint_target(&self) -> TransportProtocolEndpoint {
+        endpoint()
+    }
+}
+
+#[test]
+fn disconnect_internal_error_midway_drops_sockets_and_clears_registered() {
+    let wire = SharedWire::default();
+    with_wire(&wire, |w| w.ack_deregistration = true);
+    let mut compat = registered_compat(&wire, None);
+    compat.sensory_client = Some(Box::new(DisconnectFailPusher {
+        state: FeagiEndpointState::ActiveWaiting,
+    }));
+
+    let err = compat
+        .disconnect_internal()
+        .expect_err("sensory disconnect must fail");
+    assert!(
+        err.contains("sensory disconnect failed"),
+        "first error must be the midway sensory failure, got: {err}"
+    );
+    assert!(compat.sensory_client.is_none());
+    assert!(compat.motor_client.is_none());
+    assert!(compat.command_control.is_none());
+    assert!(!compat.registered);
+    assert!(compat.last_heartbeat_sent_at.is_none());
+    assert!(compat.last_heartbeat_error.is_none());
 }
 
 //endregion
