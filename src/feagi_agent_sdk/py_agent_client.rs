@@ -278,13 +278,13 @@ impl AgentClientCompat {
         self.registered = true;
         self.last_heartbeat_sent_at = Some(Instant::now());
         self.last_heartbeat_error = None;
+        let sensor_endpoint = endpoint_map.get(&AgentCapabilities::SendSensorData);
         tracing::info!(
             target: "feagi-rust-py-libs",
-            "connect: complete in {} ms (session_id={})",
+            "connect: complete in {} ms (session_id={} sensor_endpoint={:?})",
             connect_started_at.elapsed().as_millis(),
-            self.registration_agent_id_b64
-                .as_deref()
-                .unwrap_or("<unset>")
+            session_id.to_base64(),
+            sensor_endpoint
         );
         Ok(())
     }
@@ -725,11 +725,10 @@ impl AgentClientCompat {
     ///
     /// Polls for FEAGI's deregistration response (within `connection_timeout_ms`)
     /// before tearing down local sockets. Both the public `disconnect()` and
-    /// `rebuild()` use it: a new registration is a different socket from the old
-    /// session's, so FEAGI has no ordering between the two. Registering again
-    /// before the old session is deregistered is rejected as `AlreadyRegistered`
-    /// while the old session is still fresh. If no ack arrives within the budget
-    /// (dead link, or FEAGI already dropped the session) teardown proceeds anyway.
+    /// `rebuild()` use it. Each step's error is recorded. The socket drops and
+    /// the registered-state reset always run, then the first error is returned.
+    /// If no ack arrives within the budget (dead link, or FEAGI already dropped
+    /// the session) teardown still proceeds.
     fn disconnect_internal(&mut self) -> Result<(), String> {
         if !self.registered {
             tracing::info!(
@@ -740,54 +739,83 @@ impl AgentClientCompat {
         }
 
         let disconnect_started_at = Instant::now();
-        let timeout_ms = self
-            .config
-            .connection_timeout_ms
-            .ok_or_else(|| "connection_timeout_ms is not configured".to_string())?;
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
+        let mut first_error: Option<String> = None;
+        let mut note = |message: String| {
+            if first_error.is_none() {
+                first_error = Some(message);
+            }
+        };
+
+        let timeout_ms = self.config.connection_timeout_ms;
         tracing::info!(
             target: "feagi-rust-py-libs",
-            "disconnect: start (deregistration ack budget = {} ms)",
+            "disconnect: start (deregistration ack budget = {:?} ms)",
             timeout_ms
         );
 
-        if let Some(control) = self.command_control.as_mut() {
-            control
-                .request_deregistration(Some("python-sdk disconnect".to_string()))
-                .map_err(|e| e.to_string())?;
-            tracing::info!(
-                target: "feagi-rust-py-libs",
-                "disconnect: request_deregistration sent"
-            );
-
-            let mut acked = false;
-            while Instant::now() < deadline {
-                let _ = control.poll_for_messages().map_err(|e| e.to_string())?;
-                if matches!(
-                    control.registration_status(),
-                    AgentRegistrationStatus::NotRegistered
-                ) {
-                    acked = true;
-                    break;
+        if let Some(timeout_ms) = timeout_ms {
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
+            if let Some(control) = self.command_control.as_mut() {
+                match control.request_deregistration(Some("python-sdk disconnect".to_string())) {
+                    Ok(()) => {
+                        tracing::info!(
+                            target: "feagi-rust-py-libs",
+                            "disconnect: request_deregistration sent"
+                        );
+                        let mut acked = false;
+                        while Instant::now() < deadline {
+                            match control.poll_for_messages() {
+                                Ok(_) => {
+                                    if matches!(
+                                        control.registration_status(),
+                                        AgentRegistrationStatus::NotRegistered
+                                    ) {
+                                        acked = true;
+                                        break;
+                                    }
+                                }
+                                Err(err) => {
+                                    note(err.to_string());
+                                    break;
+                                }
+                            }
+                            std::thread::sleep(Self::POLL_SLEEP);
+                        }
+                        tracing::info!(
+                            target: "feagi-rust-py-libs",
+                            "disconnect: deregistration {} after {} ms",
+                            if acked {
+                                "acknowledged"
+                            } else {
+                                "TIMED OUT (FEAGI never replied)"
+                            },
+                            disconnect_started_at.elapsed().as_millis()
+                        );
+                    }
+                    Err(err) => note(err.to_string()),
                 }
-                std::thread::sleep(Self::POLL_SLEEP);
+                if let Err(err) = control.request_disconnect() {
+                    let msg = err.to_string();
+                    if !msg.contains("Cannot disconnect: client is not in Active state") {
+                        note(msg);
+                    } else {
+                        tracing::info!(
+                            target: "feagi-rust-py-libs",
+                            "disconnect: request_disconnect skipped ({})",
+                            msg
+                        );
+                    }
+                }
             }
-            tracing::info!(
-                target: "feagi-rust-py-libs",
-                "disconnect: deregistration {} after {} ms",
-                if acked { "acknowledged" } else { "TIMED OUT (FEAGI never replied)" },
-                disconnect_started_at.elapsed().as_millis()
-            );
-            if let Err(err) = control.request_disconnect() {
-                let msg = err.to_string();
-                if !msg.contains("Cannot disconnect: client is not in Active state") {
-                    return Err(msg);
+        } else {
+            note("connection_timeout_ms is not configured".to_string());
+            if let Some(control) = self.command_control.as_mut() {
+                if let Err(err) = control.request_disconnect() {
+                    let msg = err.to_string();
+                    if !msg.contains("Cannot disconnect: client is not in Active state") {
+                        note(msg);
+                    }
                 }
-                tracing::info!(
-                    target: "feagi-rust-py-libs",
-                    "disconnect: request_disconnect skipped ({})",
-                    msg
-                );
             }
         }
 
@@ -795,7 +823,7 @@ impl AgentClientCompat {
             if let Err(err) = sensory.request_disconnect() {
                 let msg = err.to_string();
                 if !msg.contains("not in Active state") {
-                    return Err(msg);
+                    note(msg);
                 }
             }
             let _ = sensory.poll();
@@ -808,7 +836,7 @@ impl AgentClientCompat {
             if let Err(err) = motor.request_disconnect() {
                 let msg = err.to_string();
                 if !msg.contains("not in Active state") {
-                    return Err(msg);
+                    note(msg);
                 }
             }
             let _ = motor.poll();
@@ -867,7 +895,11 @@ impl AgentClientCompat {
             "disconnect: complete in {} ms",
             disconnect_started_at.elapsed().as_millis()
         );
-        Ok(())
+        drop(note);
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     /// Public disconnect that preserves the historical "wait for FEAGI ack
