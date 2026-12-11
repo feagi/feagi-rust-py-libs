@@ -120,7 +120,8 @@ impl AgentClientCompat {
         let requester = endpoint
             .try_create_boxed_client_requester_properties()
             .map_err(|e| e.to_string())?;
-        let mut control = CommandControlAgent::new(requester);
+        let mut control = CommandControlAgent::new(requester)
+            .with_io_index_assignment(self.config.io_index_assignment);
         control.request_connect().map_err(|e| e.to_string())?;
         tracing::info!(
             target: "feagi-rust-py-libs",
@@ -181,10 +182,11 @@ impl AgentClientCompat {
                 )
             {
                 control
-                    .request_registration(
+                    .request_registration_with_uuid(
                         descriptor.clone(),
                         auth.clone(),
                         requested_capabilities.clone(),
+                        self.config.agent_uuid,
                     )
                     .map_err(|e| e.to_string())?;
                 sent_registration = true;
@@ -321,6 +323,66 @@ impl AgentClientCompat {
             started_at.elapsed().as_millis()
         );
         Ok(())
+    }
+
+    /// The last `ConfigurationAccepted` FEAGI sent this session, as JSON:
+    /// `{"assignments": [{"direction", "unit", "local_index", "assigned_index"}], "notices": [..],
+    /// "digest": ".."}`. `None` until one arrived (FEAGI sends it after the device
+    /// configuration, only to agents that opted in and have a UUID) and again after a reconnect.
+    pub(crate) fn io_assignments_json(&mut self) -> Result<Option<String>, String> {
+        self.raise_pending_heartbeat_error()?;
+        if self.registered {
+            self.drain_control_messages()?;
+        }
+        let Some(control) = self.command_control.as_ref() else {
+            return Ok(None);
+        };
+        let (Some(assignments), Some(digest)) = (
+            control.last_io_assignments(),
+            control.last_io_assignment_digest(),
+        ) else {
+            return Ok(None);
+        };
+        let value = serde_json::json!({
+            "assignments": assignments,
+            "notices": control.last_io_notices().unwrap_or_default(),
+            "digest": digest,
+        });
+        Ok(Some(value.to_string()))
+    }
+
+    /// The last `ConfigurationRefused` as JSON `{"error_code", "clashes": [..]}`, or `None`.
+    pub(crate) fn configuration_refusal_json(&mut self) -> Result<Option<String>, String> {
+        self.raise_pending_heartbeat_error()?;
+        if self.registered {
+            self.drain_control_messages()?;
+        }
+        let Some(refusal) = self
+            .command_control
+            .as_ref()
+            .and_then(|c| c.last_configuration_refusal())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            serde_json::json!({
+                "error_code": refusal.error_code,
+                "clashes": refusal.clashes,
+            })
+            .to_string(),
+        ))
+    }
+
+    /// Tell FEAGI the assignments of the last `ConfigurationAccepted` are applied.
+    pub(crate) fn acknowledge_io_assignments(&mut self) -> Result<(), String> {
+        self.raise_pending_heartbeat_error()?;
+        let control = self
+            .command_control
+            .as_mut()
+            .ok_or_else(|| "Command control channel not available".to_string())?;
+        control
+            .acknowledge_io_assignments()
+            .map_err(|e| e.to_string())
     }
 
     /// Whether a previous call to `send_device_configuration` cached a payload
@@ -1176,6 +1238,21 @@ impl AgentClientHandle {
             .send_device_configuration(device_registrations_json)
     }
 
+    /// See [`AgentClientCompat::io_assignments_json`].
+    pub fn io_assignments_json(&self) -> Result<Option<String>, String> {
+        self.lock_inner()?.io_assignments_json()
+    }
+
+    /// See [`AgentClientCompat::configuration_refusal_json`].
+    pub fn configuration_refusal_json(&self) -> Result<Option<String>, String> {
+        self.lock_inner()?.configuration_refusal_json()
+    }
+
+    /// See [`AgentClientCompat::acknowledge_io_assignments`].
+    pub fn acknowledge_io_assignments(&self) -> Result<(), String> {
+        self.lock_inner()?.acknowledge_io_assignments()
+    }
+
     /// Whether a device registrations payload is cached for replay on reconnect.
     pub fn has_cached_device_registrations(&self) -> Result<bool, String> {
         Ok(self.lock_inner()?.has_cached_device_registrations())
@@ -1320,6 +1397,33 @@ impl PyAgentClient {
         let handle = &self.handle;
         let reason_text = reason.unwrap_or("python-sdk reconnect").to_string();
         py.detach(|| handle.reconnect(&reason_text))
+            .map_err(runtime_error)
+    }
+
+    /// The IO unit indexes FEAGI assigned to this agent, as a JSON string, or `None` until FEAGI
+    /// sent them: `{"assignments": [{"direction": "input"|"output", "unit": "Servo",
+    /// "local_index": 0, "assigned_index": 3}], "notices": [..], "digest": ".."}`.
+    /// Needs `with_agent_uuid` + `with_io_index_assignment` on the config. Poll it after
+    /// `send_device_configuration()`; then call `ConnectorAgent.apply_io_index_assignments(json)`
+    /// and `acknowledge_io_assignments()`. FEAGI drops this session's sensor data (and sends no
+    /// motor data) until the acknowledgement. Cleared by `reconnect()`: repeat the sequence after it.
+    fn get_io_assignments(&self) -> PyResult<Option<String>> {
+        self.handle.io_assignments_json().map_err(runtime_error)
+    }
+
+    /// FEAGI's refusal of the device configuration as JSON `{"error_code", "clashes": [..]}`, or
+    /// `None`. Only agents that opted in with `with_io_index_assignment` receive it.
+    fn get_configuration_refusal(&self) -> PyResult<Option<String>> {
+        self.handle
+            .configuration_refusal_json()
+            .map_err(runtime_error)
+    }
+
+    /// Tell FEAGI the assignments of the last `get_io_assignments()` are applied (call after
+    /// `ConnectorAgent.apply_io_index_assignments`). Raises `RuntimeError` when none arrived.
+    fn acknowledge_io_assignments(&self) -> PyResult<()> {
+        self.handle
+            .acknowledge_io_assignments()
             .map_err(runtime_error)
     }
 

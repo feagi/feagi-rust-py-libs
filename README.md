@@ -76,8 +76,19 @@ Python never chooses a variant. `area_index` picks the cortical area of the unit
 Tests: unit tests in `src/feagi_connector_core/percentage_coding.rs` (`cargo test --lib percentage_coding`);
 Python tests in `tests/test_percentage_coding.py` (run `pytest` after `maturin develop`).
 
-Local monorepo builds need the `[patch.crates-io]` block of `.cargo/config.toml.example` in `.cargo/config.toml`
-(feagi-core sibling checkout). Do not commit that block when publishing wheels.
+## Build against local feagi-core
+
+1. Keep `feagi-core` next to this folder (`FEAGI-2.0/feagi-core`, `FEAGI-2.0/feagi-rust-py-libs`).
+2. Copy the `[patch.crates-io]` block of `.cargo/config.toml.example` into `.cargo/config.toml`. It points
+   the `feagi-*` crates at `../feagi-core/crates/...`.
+3. Build with maturin (`pyproject.toml` uses it as the build backend): `maturin build --release` makes a
+   wheel in `target/wheels/`; `maturin develop` installs into the active venv (used by `pytest`).
+   (The exact flags are not scripted in this repo; `--release` is the usual choice.)
+4. Studio dev (`tauri dev`, folder `venv-dev`) looks for the newest `feagi_rust_py_libs` wheel in the
+   sibling `feagi-rust-py-libs/target/wheels` (override with `FEAGI_RUST_PY_LIBS_WHEELS`) and installs it
+   with `--find-links`. A rebuilt wheel changes the dev-install fingerprint, so `venv-dev` refreshes.
+   With no wheel there, Studio logs a warning and uses PyPI.
+5. Do not commit the patch block in `.cargo/config.toml` when publishing wheels.
 
 ## Documentation
 

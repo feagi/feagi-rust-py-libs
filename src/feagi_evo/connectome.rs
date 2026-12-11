@@ -47,6 +47,9 @@ fn connectome_error_to_pyerr(error: ConnectomeError) -> PyErr {
                 Err(attribute_error) => attribute_error,
             }
         }),
+        ConnectomeError::UnknownFeature { ref feature, .. } => {
+            crate::feagi_evo::unknown_feature::unknown_feature_to_pyerr(feature, message)
+        }
         _ => PyValueError::new_err(message),
     }
 }
@@ -69,6 +72,37 @@ pub fn py_validate_and_migrate_connectome(connectome_bytes: &[u8]) -> PyResult<(
         ))
     })?;
     Ok((result.artifact_bytes, report_json))
+}
+
+/// Strip the IO reservations from a connectome artifact that leaves its experiment.
+///
+/// Takes artifact bytes and returns `(bytes, report)`. The embedded genome loses every
+/// `io_plates` record, `io_plate_id` and owner/scope value, the plated IO areas are unwired,
+/// and every synapse touching a plated IO area is deleted. All other synapses (weights,
+/// modulation groups), memory neurons and replay records are kept. The input is not modified; a
+/// second pass returns identical bytes. `report` is a dict with `plated_areas` (list of str),
+/// `io_plates_removed` (int), `synapses_removed` (int), `removed_by_area_pair` (list of
+/// `[source_id, target_id, count]`), `plastic_mappings_removed` and
+/// `learning_frozen_mappings_removed` (int). Invalid artifacts raise `ValueError`; an artifact
+/// without an embedded genome is rejected.
+#[pyfunction]
+#[pyo3(name = "strip_io_reservations_from_connectome")]
+pub fn py_strip_io_reservations_from_connectome<'py>(
+    py: Python<'py>,
+    connectome_bytes: &[u8],
+) -> PyResult<(Vec<u8>, Bound<'py, PyAny>)> {
+    let (bytes, report) =
+        feagi_services::brain_artifact::strip_io_reservations_from_brain_artifact(
+            connectome_bytes,
+        )
+        .map_err(connectome_error_to_pyerr)?;
+    let report_json = serde_json::to_string(&report).map_err(|error| {
+        PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+            "Failed to serialize strip report: {error}"
+        ))
+    })?;
+    let report_dict = py.import("json")?.call_method1("loads", (report_json,))?;
+    Ok((bytes, report_dict))
 }
 
 /// Highest artifact version this build reads, per component.
@@ -102,12 +136,24 @@ pub fn register_module(py: Python, parent_module: &Bound<'_, PyModule>) -> PyRes
         &connectome_module
     )?)?;
     connectome_module.add_function(wrap_pyfunction!(
+        py_strip_io_reservations_from_connectome,
+        &connectome_module
+    )?)?;
+    connectome_module.add_function(wrap_pyfunction!(
         py_supported_artifact_versions,
         &connectome_module
     )?)?;
     connectome_module.add(
         "UnsupportedArtifactVersionError",
         py.get_type::<UnsupportedArtifactVersionError>(),
+    )?;
+    connectome_module.add_function(wrap_pyfunction!(
+        crate::feagi_evo::unknown_feature::py_supported_features,
+        &connectome_module
+    )?)?;
+    connectome_module.add(
+        "UnknownFeatureError",
+        py.get_type::<crate::feagi_evo::unknown_feature::UnknownFeatureError>(),
     )?;
     parent_module.add_submodule(&connectome_module)?;
     Ok(())
@@ -174,6 +220,40 @@ mod tests {
                 text.ends_with("Brain artifact genome_schema v9 is newer than supported v3"),
                 "{text}"
             );
+        });
+    }
+
+    #[test]
+    fn unknown_feature_raises_the_typed_error_with_kind_and_value() {
+        with_module(|py, module| {
+            let feature = feagi_data_structures::genomic::UnknownFeature::new(
+                feagi_data_structures::genomic::FeatureKind::ModulatorType,
+                "neuro.from_newer",
+            );
+            let error = connectome_error_to_pyerr(ConnectomeError::UnknownFeature {
+                context: "modulator 'm1'".to_string(),
+                feature,
+            });
+            let class = module
+                .getattr("UnknownFeatureError")
+                .expect("class registered");
+            assert!(error.matches(py, &class).unwrap());
+            assert!(error.is_instance_of::<PyValueError>(py));
+            let value = error.value(py);
+            assert_eq!(
+                value.getattr("kind").unwrap().extract::<String>().unwrap(),
+                "modulator_type"
+            );
+            assert_eq!(
+                value.getattr("value").unwrap().extract::<String>().unwrap(),
+                "neuro.from_newer"
+            );
+            assert!(value
+                .str()
+                .unwrap()
+                .to_string()
+                .starts_with("Connectome validation failed: "));
+            assert!(module.getattr("supported_features").is_ok());
         });
     }
 

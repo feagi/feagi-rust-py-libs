@@ -50,6 +50,10 @@ pub struct AgentConfigCompat {
     pub vision_capability: Option<VisionCapabilityCompat>,
     pub motor_capability: Option<MotorCapabilityCompat>,
     pub custom_capabilities: Vec<(String, Value)>,
+    /// Permanent agent UUIDv7 sent at every registration. `None` registers as a legacy agent.
+    pub agent_uuid: Option<uuid::Uuid>,
+    /// Declare the `io_index_assignment` protocol feature (needs `agent_uuid`).
+    pub io_index_assignment: bool,
 }
 
 impl AgentConfigCompat {
@@ -73,6 +77,8 @@ impl AgentConfigCompat {
             vision_capability: None,
             motor_capability: None,
             custom_capabilities: Vec::new(),
+            agent_uuid: None,
+            io_index_assignment: false,
         }
     }
 }
@@ -106,6 +112,47 @@ impl PyAgentConfig {
         self.inner.motor_endpoint = format!("tcp://{}:{}", host, motor_port);
         self.inner.visualization_endpoint = format!("tcp://{}:{}", host, visualization_port);
         self.inner.control_endpoint = format!("tcp://{}:{}", host, control_port);
+        Ok(())
+    }
+
+    /// Set the agent's permanent UUIDv7 and return it (canonical lower-case text).
+    ///
+    /// Pass the UUID the controller stored on an earlier run, or `None` to generate a new one;
+    /// the caller must persist the returned value and pass it back on every later run, because
+    /// FEAGI keys the agent's IO areas and index assignments on it. Raises `ValueError` for text
+    /// that is not a version-7 UUID. Without this call the agent registers as a legacy agent.
+    #[pyo3(signature = (agent_uuid=None))]
+    fn with_agent_uuid(&mut self, agent_uuid: Option<String>) -> PyResult<String> {
+        let parsed = match agent_uuid {
+            Some(text) => uuid::Uuid::parse_str(text.trim()).map_err(|e| {
+                PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                    "agent_uuid is not a UUID: {e}"
+                ))
+            })?,
+            None => uuid::Uuid::now_v7(),
+        };
+        if parsed.get_version_num() != 7 {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "agent_uuid must be a version 7 UUID, got version {}",
+                parsed.get_version_num()
+            )));
+        }
+        self.inner.agent_uuid = Some(parsed);
+        Ok(parsed.to_string())
+    }
+
+    /// The agent UUID set by `with_agent_uuid`, or `None` (legacy agent).
+    fn get_agent_uuid(&self) -> Option<String> {
+        self.inner.agent_uuid.map(|u| u.to_string())
+    }
+
+    /// Opt in to FEAGI-assigned IO unit indexes (the `io_index_assignment` protocol feature).
+    /// FEAGI then sends the assigned indexes after `send_device_configuration` and holds the
+    /// session's data until `PyAgentClient.acknowledge_io_assignments()`. Needs `with_agent_uuid`
+    /// (validated by `validate`). Off by default.
+    #[pyo3(signature = (enabled=true))]
+    fn with_io_index_assignment(&mut self, enabled: bool) -> PyResult<()> {
+        self.inner.io_index_assignment = enabled;
         Ok(())
     }
 
@@ -340,6 +387,43 @@ mod tests {
     }
 
     #[test]
+    fn validate_internal_rejects_index_assignment_without_uuid() {
+        let mut cfg = valid_config();
+        cfg.io_index_assignment = true;
+        let py_cfg = crate::feagi_agent_sdk::py_agent_config::PyAgentConfig { inner: cfg };
+        assert!(py_cfg
+            .validate_internal()
+            .expect_err("expected validation failure")
+            .contains("agent UUID"));
+    }
+
+    #[test]
+    fn with_agent_uuid_generates_v7_accepts_stored_and_rejects_others() {
+        let mut py_cfg = crate::feagi_agent_sdk::py_agent_config::PyAgentConfig {
+            inner: valid_config(),
+        };
+        assert_eq!(py_cfg.get_agent_uuid(), None);
+        let generated = py_cfg.with_agent_uuid(None).expect("generated");
+        assert_eq!(
+            uuid::Uuid::parse_str(&generated).unwrap().get_version_num(),
+            7
+        );
+        assert_eq!(py_cfg.get_agent_uuid(), Some(generated.clone()));
+        // The stored value comes back unchanged.
+        assert_eq!(
+            py_cfg.with_agent_uuid(Some(generated.clone())).unwrap(),
+            generated
+        );
+        pyo3::Python::initialize();
+        assert!(py_cfg
+            .with_agent_uuid(Some("not-a-uuid".to_string()))
+            .is_err());
+        let v4 = "550e8400-e29b-41d4-a716-446655440000".to_string();
+        assert!(py_cfg.with_agent_uuid(Some(v4)).is_err());
+        assert_eq!(py_cfg.get_agent_uuid(), Some(generated));
+    }
+
+    #[test]
     fn validate_internal_rejects_missing_auth_token() {
         let mut cfg = valid_config();
         cfg.auth_token = None;
@@ -381,6 +465,11 @@ impl PyAgentConfig {
         }
         if self.inner.registration_endpoint.trim().is_empty() {
             return Err("registration_endpoint must be set".to_string());
+        }
+        if self.inner.io_index_assignment && self.inner.agent_uuid.is_none() {
+            return Err(
+                "io_index_assignment needs an agent UUID; call with_agent_uuid() first".to_string(),
+            );
         }
         if matches!(
             self.inner.agent_type,
