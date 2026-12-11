@@ -1590,6 +1590,63 @@ impl PyConnectorAgent {
         })
     }
 
+    /// Bake every registered sensor encoder and motor decoder with the unit indexes FEAGI
+    /// assigned, so the bytes this agent sends and reads use them. Pass the string from
+    /// `AgentClient.get_io_assignments()`. Device registrations and the local indexes the
+    /// controller addresses its devices by do not change. Replaces earlier assignments; `None`
+    /// (or an empty list) restores the local indexes. Call before sending sensor data, then
+    /// `AgentClient.acknowledge_io_assignments()`. Raises `ValueError` on an unknown unit.
+    #[pyo3(signature = (assignments_json=None))]
+    pub fn apply_io_index_assignments(&mut self, assignments_json: Option<&str>) -> PyResult<()> {
+        let bad_shape = |what: &str| {
+            PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "assignments_json has the wrong shape: {what}"
+            ))
+        };
+        let mut wires: Vec<feagi_sensorimotor::IoIndexOverride> = Vec::new();
+        if let Some(text) = assignments_json {
+            let value: serde_json::Value = serde_json::from_str(text).map_err(|e| {
+                PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                    "assignments_json is not JSON: {e}"
+                ))
+            })?;
+            // Accept the whole `get_io_assignments()` object or just its list.
+            let list = match &value {
+                serde_json::Value::Array(list) => list,
+                serde_json::Value::Object(map) => map
+                    .get("assignments")
+                    .and_then(|v| v.as_array())
+                    .ok_or_else(|| bad_shape("missing 'assignments' list"))?,
+                _ => return Err(bad_shape("expected an object or a list")),
+            };
+            for item in list {
+                let text_of = |key: &str| item.get(key).and_then(|v| v.as_str());
+                let index_of = |key: &str| {
+                    item.get(key)
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u16::try_from(v).ok())
+                };
+                let direction = text_of("direction").ok_or_else(|| bad_shape("direction"))?;
+                if direction != "input" && direction != "output" {
+                    return Err(bad_shape("direction must be 'input' or 'output'"));
+                }
+                wires.push(feagi_sensorimotor::IoIndexOverride {
+                    is_input: direction == "input",
+                    unit_key: text_of("unit")
+                        .ok_or_else(|| bad_shape("unit"))?
+                        .to_string(),
+                    local_index: index_of("local_index").ok_or_else(|| bad_shape("local_index"))?,
+                    assigned_index: index_of("assigned_index")
+                        .ok_or_else(|| bad_shape("assigned_index"))?,
+                });
+            }
+        }
+        let overrides = wires;
+        self.inner
+            .apply_io_index_overrides(&overrides)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))
+    }
+
     /// Export all registered device capabilities as JSON string in new format
     ///
     /// Returns a JSON string containing all registered sensors and motors with their

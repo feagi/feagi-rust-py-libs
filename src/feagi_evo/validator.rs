@@ -1,8 +1,20 @@
 use feagi_evolutionary::{
-    load_genome_from_json, load_genome_with_report, save_genome_to_json, validate_genome,
-    validator::auto_fix_genome,
+    load_genome_from_json, load_genome_with_report, save_genome_to_json,
+    strip_io_reservations_for_sharing, validate_genome, validator::auto_fix_genome,
 };
 use pyo3::prelude::*;
+
+/// The Python error for a genome that failed to load: the typed `UnknownFeatureError` when the
+/// genome names a feature this build does not read, a plain `ValueError` otherwise.
+fn load_error_to_pyerr(prefix: &str, error: feagi_evolutionary::EvoError) -> PyErr {
+    let message = format!("{prefix}: {error}");
+    match &error {
+        feagi_evolutionary::EvoError::UnknownFeature { feature, .. } => {
+            crate::feagi_evo::unknown_feature::unknown_feature_to_pyerr(feature, message)
+        }
+        _ => PyErr::new::<pyo3::exceptions::PyValueError, _>(message),
+    }
+}
 
 /// Validation result returned to Python
 #[pyclass]
@@ -79,12 +91,8 @@ impl PyValidationResult {
 #[pyo3(name = "validate_genome")]
 pub fn py_validate_genome(genome_json: &str) -> PyResult<PyValidationResult> {
     // Load genome from JSON
-    let genome = load_genome_from_json(genome_json).map_err(|e| {
-        PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-            "Failed to parse genome (invalid format): {}",
-            e
-        ))
-    })?;
+    let genome = load_genome_from_json(genome_json)
+        .map_err(|e| load_error_to_pyerr("Failed to parse genome (invalid format)", e))?;
 
     // Validate
     let result = validate_genome(&genome);
@@ -120,9 +128,8 @@ pub fn py_validate_genome(genome_json: &str) -> PyResult<PyValidationResult> {
 #[pyo3(name = "auto_fix_genome")]
 pub fn py_auto_fix_genome(genome_json: &str) -> PyResult<(String, usize)> {
     // Load genome from JSON
-    let mut genome = load_genome_from_json(genome_json).map_err(|e| {
-        PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("Failed to parse genome: {}", e))
-    })?;
+    let mut genome = load_genome_from_json(genome_json)
+        .map_err(|e| load_error_to_pyerr("Failed to parse genome", e))?;
 
     // Apply auto-fixes
     let fixes_applied = auto_fix_genome(&mut genome);
@@ -267,12 +274,8 @@ impl PyChainResult {
 #[pyfunction]
 #[pyo3(name = "validate_and_repair_genome")]
 pub fn py_validate_and_repair_genome(genome_json: &str) -> PyResult<(String, PyChainResult)> {
-    let (genome, report) = load_genome_with_report(genome_json).map_err(|e| {
-        PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-            "Failed to parse genome (invalid format): {}",
-            e
-        ))
-    })?;
+    let (genome, report) = load_genome_with_report(genome_json)
+        .map_err(|e| load_error_to_pyerr("Failed to parse genome (invalid format)", e))?;
 
     let repaired_json = save_genome_to_json(&genome).map_err(|e| {
         PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
@@ -322,6 +325,34 @@ pub fn py_validate_and_repair_genome(genome_json: &str) -> PyResult<(String, PyC
     Ok((repaired_json, py_report))
 }
 
+/// Strip IO plate reservations from a genome that leaves its experiment (share, Hub publish,
+/// download or export, team project copy).
+///
+/// Removes the `io_plates` record, every area's `io_plate_id` and the mappings in and out of the
+/// areas that were plated; never-plated areas keep their wiring. Genome only (synapses are not
+/// touched). Idempotent. Takes and returns the genome as a JSON string in the flat format.
+///
+/// ```python
+/// from feagi_rust_py_libs.genome import strip_io_reservations_for_sharing
+/// shared_json = strip_io_reservations_for_sharing(genome_json)
+/// ```
+#[pyfunction]
+#[pyo3(name = "strip_io_reservations_for_sharing")]
+pub fn py_strip_io_reservations_for_sharing(genome_json: &str) -> PyResult<String> {
+    let value: serde_json::Value = serde_json::from_str(genome_json).map_err(|e| {
+        PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+            "Failed to parse genome (invalid JSON): {e}"
+        ))
+    })?;
+    let stripped = strip_io_reservations_for_sharing(&value)
+        .map_err(|e| load_error_to_pyerr("Failed to strip IO reservations", e))?;
+    serde_json::to_string_pretty(&stripped).map_err(|e| {
+        PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+            "Failed to serialize genome: {e}"
+        ))
+    })
+}
+
 /// Register the genome validation module with Python
 pub fn register_module(py: Python, parent_module: &Bound<'_, PyModule>) -> PyResult<()> {
     let genome_module = PyModule::new(py, "genome")?;
@@ -332,6 +363,18 @@ pub fn register_module(py: Python, parent_module: &Bound<'_, PyModule>) -> PyRes
         py_validate_and_repair_genome,
         &genome_module
     )?)?;
+    genome_module.add_function(wrap_pyfunction!(
+        py_strip_io_reservations_for_sharing,
+        &genome_module
+    )?)?;
+    genome_module.add_function(wrap_pyfunction!(
+        crate::feagi_evo::unknown_feature::py_supported_features,
+        &genome_module
+    )?)?;
+    genome_module.add(
+        "UnknownFeatureError",
+        py.get_type::<crate::feagi_evo::unknown_feature::UnknownFeatureError>(),
+    )?;
     genome_module.add_class::<PyValidationResult>()?;
     genome_module.add_class::<PyMigrationStepDiagnostics>()?;
     genome_module.add_class::<PyNormalizationDiagnostics>()?;
