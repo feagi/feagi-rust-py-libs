@@ -7,7 +7,7 @@ mod feagi_data_structures;
 mod py_error;
 mod useful_macros;
 pub use feagi_data_serialization as feagi_serialization;
-pub mod feagi_agent_sdk;
+pub mod agent;
 mod feagi_connector_core;
 mod feagi_evo;
 
@@ -432,14 +432,8 @@ fn feagi_rust_py_libs(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     //endregion
 
-    //region FEAGI Agent SDK
-    feagi_agent_sdk::register_module(py, m)?;
-    // Set __name__ and register in sys.modules so
-    // "from feagi_rust_py_libs.feagi_agent import ..." works.
-    let feagi_agent_module = m.getattr("feagi_agent")?.cast_into::<PyModule>()?;
-    feagi_agent_module.setattr("__name__", "feagi_rust_py_libs.feagi_agent")?;
-    feagi_agent_module.setattr("__package__", "feagi_rust_py_libs")?;
-    register_submodule_in_sys_modules(py, "feagi_rust_py_libs.feagi_agent", &feagi_agent_module)?;
+    //region Agent
+    agent::register_module(py, m)?;
     //endregion
 
     //region FEAGI Evo (Genome Validation)
