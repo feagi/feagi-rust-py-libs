@@ -323,7 +323,9 @@ impl PyAgent {
     /// As [`Self::run_free`], for a call that must not be dropped without a word
     fn run<T: Send>(&self, py: Python<'_>, call: impl FnOnce(&mut FeagiAgent) -> T + Send) -> PyResult<T> {
         self.run_free(py, call)?
-            .ok_or_else(|| AgentError::new_err("FEAGI is being connected. Try again"))
+            .ok_or_else(|| {
+                AgentError::new_err("Your program is still connecting to FEAGI or waiting for its answer. Try again shortly.")
+            })
     }
 }
 
