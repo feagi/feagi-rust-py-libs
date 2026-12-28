@@ -1,4 +1,4 @@
-# feagi-rust-py-libs
+# feagi-python-ffi
 
 High-performance Rust-powered Python libraries for FEAGI data processing, sensorimotor encoding, and agent communication.
 
@@ -8,7 +8,7 @@ Built with [PyO3](https://github.com/PyO3/pyo3) and [Maturin](https://github.com
 
 - **Data Processing**: Fast processing of sensory data to and from neuronal forms
 - **Sensorimotor System**: Efficient encoding/decoding for vision, text, and motor control
-- **Agent**: connects a program to FEAGI over `feagi-core`'s agent library (`feagi_rust_py_libs.agent`)
+- **Agent**: connects a program to FEAGI over `feagi-core`'s agent library (`feagi_python_ffi.agent`)
 - **Data Structures**: Core genomic and neuron voxel data structures
 - **Serialization**: Efficient serialization/deserialization for FEAGI protocols
 
@@ -19,13 +19,13 @@ Built with [PyO3](https://github.com/PyO3/pyo3) and [Maturin](https://github.com
 Pre-built wheels are published for Linux, Windows, and macOS (x86_64 and aarch64). Prefer this so you do not need a Rust toolchain:
 
 ```bash
-pip install feagi-rust-py-libs
+pip install feagi-python-ffi
 ```
 
 ### From TestPyPI (staging)
 
 ```bash
-pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ feagi-rust-py-libs
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ feagi-python-ffi
 ```
 
 ### Building from source
@@ -34,7 +34,7 @@ If pip falls back to building from source (e.g. no wheel for your platform), you
 
 - Check version: `rustc --version` and `cargo --version`
 - Install or upgrade: <https://rustup.rs/> then `rustup update stable`
-- Then: `pip install feagi-rust-py-libs`
+- Then: `pip install feagi-python-ffi`
 
 ## Usage
 
@@ -42,11 +42,11 @@ This library is primarily used by the FEAGI Python SDK and agent applications. M
 
 ## Agent
 
-`feagi_rust_py_libs.agent` is a thin layer over the agent library of `feagi-core`. A program asks for its
+`feagi_python_ffi.agent` is a thin layer over the agent library of `feagi-core`. A program asks for its
 sensors and motors with `UnitRequest`, then loops:
 
 ```python
-from feagi_rust_py_libs import agent
+from feagi_python_ffi import agent
 
 body = agent.Agent("name", "127.0.0.1", 7446, [
     agent.UnitRequest.sensor("Proximity"),
@@ -75,7 +75,7 @@ last allowed. An empty list does not mean the brain or its wiring is the same. `
 
 `connector_core` exposes feagi-sensorimotor's percentage coder interface:
 `percentage_coding_variant`, `decode_percentage_from_z_indexes`, `encode_percentage_to_z_indexes`,
-`target_to_z_bin` and `validate_physical_range` (`from feagi_rust_py_libs import connector_core`).
+`target_to_z_bin` and `validate_physical_range` (`from feagi_python_ffi import connector_core`).
 A unit is passed as the agent registration JSON carries it: the section key
 (`output_units_and_decoder_properties` or `input_units_and_encoder_properties`), the unit key
 (for example `PositionalServo`) and the unit definition object as a JSON string. Rust derives the

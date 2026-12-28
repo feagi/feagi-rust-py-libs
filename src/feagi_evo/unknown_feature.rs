@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 pyo3::create_exception!(
-    feagi_rust_py_libs.genome,
+    feagi_python_ffi.genome,
     UnknownFeatureError,
     PyValueError,
     "Raised when a genome names a feature (for example a modulator type) this build does not \

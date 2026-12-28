@@ -6,14 +6,14 @@ build-backend = "maturin"
 features = ["pyo3/extension-module"]
 
 [package]
-name = "feagi_rust_py_libs"
+name = "feagi_python_ffi"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.99"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [lib]
-name = "feagi_rust_py_libs"
+name = "feagi_python_ffi"
 crate-type = ["cdylib"]
 
 # FEAGI crates — resolve from crates.io (currently 0.0.72).

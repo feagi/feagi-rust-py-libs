@@ -3,7 +3,7 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "feagi-rust-py-libs"
+name = "feagi-python-ffi"
 description = "Rust-powered Python libraries for FEAGI data processing, sensorimotor encoding, and agent communication"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -30,9 +30,9 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
-"Homepage" = "https://github.com/feagi/feagi-rust-py-libs"
-"Bug Tracker" = "https://github.com/feagi/feagi-rust-py-libs/issues"
-"Documentation" = "https://github.com/feagi/feagi-rust-py-libs#readme"
+"Homepage" = "https://github.com/feagi/feagi-python-ffi"
+"Bug Tracker" = "https://github.com/feagi/feagi-python-ffi/issues"
+"Documentation" = "https://github.com/feagi/feagi-python-ffi#readme"
 
 [tool.maturin]
 features = ["pyo3/extension-module"]

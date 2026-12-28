@@ -1,4 +1,4 @@
-# Cargo build configuration for feagi-rust-py-libs
+# Cargo build configuration for feagi-python-ffi
 
 # Windows: Force static CRT linking to avoid runtime library conflicts
 # between different dependencies (tokenizers and the network library)

@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 const MANIFEST_TAG: &str = "brain_artifact_manifest";
 
 pyo3::create_exception!(
-    feagi_rust_py_libs.connectome,
+    feagi_python_ffi.connectome,
     UnsupportedArtifactVersionError,
     PyValueError,
     "Raised when a connectome artifact was written by a newer FEAGI build than this one reads.\n\n\

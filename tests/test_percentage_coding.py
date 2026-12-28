@@ -1,4 +1,4 @@
-"""Python tests for the percentage coder bindings on ``feagi_rust_py_libs.connector_core``.
+"""Python tests for the percentage coder bindings on ``feagi_python_ffi.connector_core``.
 
 Run after ``maturin develop`` with ``pytest tests/test_percentage_coding.py``. The units are passed
 exactly as the agent registration JSON carries them; Python never selects a coding variant.
@@ -9,10 +9,10 @@ import json
 import pytest
 
 try:
-    from feagi_rust_py_libs import connector_core
+    from feagi_python_ffi import connector_core
 except ImportError as exc:  # no fallback: a missing build is a failure, not a skip
     raise ImportError(
-        "feagi_rust_py_libs is not built; run `maturin develop --release` in feagi-rust-py-libs"
+        "feagi_python_ffi is not built; run `maturin develop --release` in feagi-python-ffi"
     ) from exc
 
 OUT = "output_units_and_decoder_properties"

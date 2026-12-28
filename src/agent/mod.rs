@@ -20,10 +20,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pyo3::create_exception!(feagi_rust_py_libs.agent, AgentError, PyRuntimeError);
-pyo3::create_exception!(feagi_rust_py_libs.agent, NotConfirmedError, AgentError);
-pyo3::create_exception!(feagi_rust_py_libs.agent, UnitRequestError, PyValueError);
-pyo3::create_exception!(feagi_rust_py_libs.agent, ValueRefused, PyValueError);
+pyo3::create_exception!(feagi_python_ffi.agent, AgentError, PyRuntimeError);
+pyo3::create_exception!(feagi_python_ffi.agent, NotConfirmedError, AgentError);
+pyo3::create_exception!(feagi_python_ffi.agent, UnitRequestError, PyValueError);
+pyo3::create_exception!(feagi_python_ffi.agent, ValueRefused, PyValueError);
 
 /// The longest wait that can be asked for, so that the time stays in range
 const LONGEST_WAIT_S: f64 = 3600.0;
@@ -41,7 +41,7 @@ fn time_of(seconds: f64) -> Duration {
 }
 
 /// A sensor or motor to ask FEAGI for. The names are those of the core
-#[pyclass(name = "UnitRequest", module = "feagi_rust_py_libs.agent", from_py_object)]
+#[pyclass(name = "UnitRequest", module = "feagi_python_ffi.agent", from_py_object)]
 #[derive(Clone)]
 pub struct PyUnitRequest {
     request: CorticalUnitSpawnRequest,
@@ -146,7 +146,7 @@ impl PyUnitRequest {
 }
 
 /// What happened. `kind` is one of `nothing`, `connected`, `not_connected`, `burst`, `paused`, `lost`, `unknown`
-#[pyclass(name = "Event", module = "feagi_rust_py_libs.agent", get_all)]
+#[pyclass(name = "Event", module = "feagi_python_ffi.agent", get_all)]
 #[derive(Default)]
 pub struct PyEvent {
     kind: &'static str,
@@ -322,7 +322,7 @@ struct Events {
 }
 
 /// One agent on one connection. `next_event` has to be called often
-#[pyclass(name = "Agent", module = "feagi_rust_py_libs.agent")]
+#[pyclass(name = "Agent", module = "feagi_python_ffi.agent")]
 pub struct PyAgent {
     agent: Shared,
     events: Mutex<Events>,
@@ -893,6 +893,6 @@ pub(crate) fn register_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> P
     parent.add_submodule(&module)?;
     py.import("sys")?
         .getattr("modules")?
-        .set_item("feagi_rust_py_libs.agent", &module)?;
+        .set_item("feagi_python_ffi.agent", &module)?;
     Ok(())
 }

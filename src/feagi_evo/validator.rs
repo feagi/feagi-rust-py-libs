@@ -71,7 +71,7 @@ impl PyValidationResult {
 ///
 /// # Example
 /// ```python
-/// from feagi_rust_py_libs.genome import validate_genome
+/// from feagi_python_ffi.genome import validate_genome
 /// import json
 ///
 /// genome = {
@@ -116,7 +116,7 @@ pub fn py_validate_genome(genome_json: &str) -> PyResult<PyValidationResult> {
 ///
 /// # Example
 /// ```python
-/// from feagi_rust_py_libs.genome import auto_fix_genome
+/// from feagi_python_ffi.genome import auto_fix_genome
 /// import json
 ///
 /// genome = { ... }  # Genome with issues
@@ -265,7 +265,7 @@ impl PyChainResult {
 ///
 /// # Example
 /// ```python
-/// from feagi_rust_py_libs.genome import validate_and_repair_genome
+/// from feagi_python_ffi.genome import validate_and_repair_genome
 /// repaired_json, report = validate_and_repair_genome(original_json)
 /// if not report.is_blocking_clean:
 ///     for err in report.blocking_errors:
@@ -333,7 +333,7 @@ pub fn py_validate_and_repair_genome(genome_json: &str) -> PyResult<(String, PyC
 /// touched). Idempotent. Takes and returns the genome as a JSON string in the flat format.
 ///
 /// ```python
-/// from feagi_rust_py_libs.genome import strip_io_reservations_for_sharing
+/// from feagi_python_ffi.genome import strip_io_reservations_for_sharing
 /// shared_json = strip_io_reservations_for_sharing(genome_json)
 /// ```
 #[pyfunction]

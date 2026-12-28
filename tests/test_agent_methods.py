@@ -27,7 +27,7 @@ SILENCE = [(0.0, 0)] * COLUMNS
 
 
 def make(address="127.0.0.1:1"):
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     request = agent.UnitRequest
     units = [
@@ -52,7 +52,7 @@ def body():
 
 
 def refused(call, *args):
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     with pytest.raises(agent.ValueRefused) as error:
         call(*args)
@@ -159,7 +159,7 @@ SHAPES = [
 
 @pytest.mark.parametrize("side, unit, shapes", SHAPES)
 def test_shape(side, unit, shapes):
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     request = getattr(agent.UnitRequest, side)(unit, channels=2)
     body = agent.Agent("python-test", "127.0.0.1", 1, [request], agent_uuid=str(uuid.uuid4()), shared_memory=False)
@@ -186,7 +186,7 @@ def test_shape(side, unit, shapes):
     ],
 )
 def test_after_disconnect(body, name, args):
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     body.disconnect()
     with pytest.raises(agent.AgentError, match="disconnected"):

@@ -412,7 +412,7 @@ jobs:
       needs.sdist.result == 'success'
     environment:
       name: pypi
-      url: https://pypi.org/project/feagi-rust-py-libs/
+      url: https://pypi.org/project/feagi-python-ffi/
     permissions:
       id-token: write
       contents: write
@@ -456,7 +456,7 @@ jobs:
           fi
           
           echo ""
-          echo "📦 Publishing feagi-rust-py-libs"
+          echo "📦 Publishing feagi-python-ffi"
           echo "  Version: $VERSION"
           echo "  Pre-release: $IS_PRERELEASE"
           echo "  Package: $PACKAGE_NAME"
@@ -500,7 +500,7 @@ jobs:
         run: |
           VERSION="${{ needs.validate-version.outputs.version }}"
           IS_PRERELEASE="${{ needs.validate-version.outputs.is_prerelease }}"
-          PACKAGE_NAME="feagi_rust_py_libs"
+          PACKAGE_NAME="feagi_python_ffi"
           
           echo "✅ Successfully published $PACKAGE_NAME==$VERSION to PyPI"
           echo ""

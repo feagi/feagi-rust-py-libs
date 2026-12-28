@@ -8,7 +8,7 @@
 //! through `PercentageCodingVariant::from_io_flag`. Every failure is a `ValueError` carrying the
 //! Rust message; nothing falls back to a default coding.
 //!
-//! Python access: `from feagi_rust_py_libs import connector_core` (functions are attributes of
+//! Python access: `from feagi_python_ffi import connector_core` (functions are attributes of
 //! that submodule, like `connector_core.ConnectorAgent`).
 //! @cursor:ffi-safe
 

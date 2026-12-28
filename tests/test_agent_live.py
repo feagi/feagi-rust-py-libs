@@ -45,7 +45,7 @@ def show(label, event):
 
 
 def test_connects_and_keeps_its_groups_by_uuid():
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     agent_uuid = str(uuid.uuid4())
     body = make(agent, agent_uuid)
@@ -71,7 +71,7 @@ def test_connects_and_keeps_its_groups_by_uuid():
 
 
 def test_uuid_is_checked_and_required():
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     with pytest.raises(ValueError) as refused:
         make(agent, "not-a-uuid")
@@ -164,7 +164,7 @@ class Link:
 
 
 def test_motion_is_allowed_only_after_the_connected_event():
-    from feagi_rust_py_libs import agent
+    from feagi_python_ffi import agent
 
     link = Link()
     body = make(agent, str(uuid.uuid4()), address=link.address, shared_memory=False)

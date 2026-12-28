@@ -1995,7 +1995,7 @@ class neuron_data:
                 ...
 
 # Connector core module (percentage coder functions; reached as
-# `from feagi_rust_py_libs import connector_core`)
+# `from feagi_python_ffi import connector_core`)
 class connector_core:
     """Percentage coder functions over feagi-sensorimotor's public coder interface.
 
