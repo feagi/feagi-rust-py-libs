@@ -3,7 +3,7 @@
 
 use feagi_core::interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
-use feagi_core::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError, LostReason, ValueShape};
+use feagi_core::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError, LostReason, SpectrumColumn, ValueShape};
 use feagi_core::pns::description::{CommandStep, DescriptionRecord, UnitDescription};
 use feagi_core::pns::motor_gate::SpeedLimit;
 use feagi_core::pns::registration::{AgentUuidBytes, FeagiAgentIdentifier, UnitSet};
@@ -11,7 +11,7 @@ use feagi_core::pns::safe_stop::SafeStop;
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBytes, PyDict};
 use std::net::ToSocketAddrs;
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +33,11 @@ fn wait_of(seconds: f64) -> PyResult<Duration> {
         return Err(PyValueError::new_err("the time to wait must be 0 or more seconds"));
     }
     Ok(Duration::from_secs_f64(seconds.min(LONGEST_WAIT_S)))
+}
+
+/// Seconds as a time for the library to judge. What is no time at all becomes 0, which the library refuses
+fn time_of(seconds: f64) -> Duration {
+    Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO)
 }
 
 /// A sensor or motor to ask FEAGI for. The names are those of the core
@@ -536,9 +541,11 @@ impl PyAgent {
         self.run(py, |agent| agent.set_motor_rate(motor_rate_hz))
     }
 
-    /// Lets the brain move the body. A person decides this, never the program by itself. Check `changed_motors` first.
-    /// Stays allowed through a pause or a silent FEAGI, until the registration ends. False while not registered, and
-    /// until `next_event` returned "connected".
+    /// Lets the brain move the embodiment. Only a person decides this, never the program. Check `changed_motors` first.
+    /// Without `stop_without_brain`, motion stays allowed through a pause or a silent brain until the registration
+    /// ends, so the embodiment can move again by itself when the brain goes on. With it, a pause or brain loss ends the
+    /// permission: call this again. It then returns False until a fast enough brain gets your data frames.
+    /// Also returns False while not registered, until `next_event` returned "connected", and while busy.
     fn allow_motion(&self, py: Python<'_>) -> PyResult<bool> {
         let untold = &self.untold_connected;
         Ok(self
@@ -558,6 +565,31 @@ impl PyAgent {
 
     fn may_move(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.run_free(py, |agent| agent.may_move())?.unwrap_or(false))
+    }
+
+    /// Off until called. Calling it ends permission to move. After `after_s` seconds without its brain (0.5 suggested,
+    /// at least 0.45), permission ends and movement reads give None. Your program must then stop the embodiment safely,
+    /// so keep calling `next_event` and reading; a hung program stops nothing.
+    /// ValueRefused for a time out of range (the message names the longest time); AgentError while busy.
+    fn stop_without_brain(&self, py: Python<'_>, after_s: f64) -> PyResult<()> {
+        let after = time_of(after_s);
+        self.run(py, |agent| agent.stop_without_brain(after))?.map_err(value_error)
+    }
+
+    /// True if the brain is too slow for the `stop_without_brain` time. False does not prove it is fast enough: it is
+    /// also False before its speed is heard, without a stop time, while connecting or busy.
+    fn is_brain_too_slow(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.run_free(py, |agent| agent.is_brain_too_slow())?.unwrap_or(false))
+    }
+
+    /// For rotary motors that take speeds: a channel reads 0 this long after it last fired. 0.2 to 2 seconds, default
+    /// 0.5. With a slow brain or a low motor rate it is longer by itself: at least 4 bursts and at least 3 motor data
+    /// frames. Works only while your program calls `next_event`; also give the motor its own command timeout.
+    /// ValueRefused for another kind of motor, a rotary motor that moves in steps, or a time out of range; AgentError
+    /// while busy.
+    fn set_rotary_stop_time(&self, py: Python<'_>, unit: usize, time_s: f64) -> PyResult<()> {
+        let time = time_of(time_s);
+        self.run(py, |agent| agent.set_rotary_stop_time(unit, time))?.map_err(value_error)
     }
 
     /// What an area of a sensor or motor takes or gives, or None if there is no such area
@@ -595,6 +627,41 @@ impl PyAgent {
                 out.set_item("height", height)?;
                 out.set_item("colours", colours as u8)?;
             }
+            ValueShape::Pointer { channels } => {
+                out.set_item("kind", "pointer")?;
+                out.set_item("channels", channels)?;
+            }
+            ValueShape::Spectrum { channels, columns, phase_steps } => {
+                out.set_item("kind", "spectrum")?;
+                out.set_item("channels", channels)?;
+                out.set_item("columns", columns)?;
+                out.set_item("phase_steps", phase_steps)?;
+            }
+            ValueShape::Pose { channels, width, height, joints } => {
+                out.set_item("kind", "pose")?;
+                out.set_item("channels", channels)?;
+                out.set_item("width", width)?;
+                out.set_item("height", height)?;
+                out.set_item("joints", joints)?;
+            }
+            ValueShape::Token { channels, depth } => {
+                out.set_item("kind", "token")?;
+                out.set_item("channels", channels)?;
+                out.set_item("depth", depth)?;
+            }
+            ValueShape::OnOff { channels } => {
+                out.set_item("kind", "on_off")?;
+                out.set_item("channels", channels)?;
+            }
+            ValueShape::MidiNotes { channels, notes } => {
+                out.set_item("kind", "midi_notes")?;
+                out.set_item("channels", channels)?;
+                out.set_item("notes", notes)?;
+            }
+            ValueShape::MidiControls { channels } => {
+                out.set_item("kind", "midi_controls")?;
+                out.set_item("channels", channels)?;
+            }
             _ => out.set_item("kind", "unknown")?,
         }
         Ok(Some(out))
@@ -615,6 +682,70 @@ impl PyAgent {
         self.run_free(py, |agent| agent.set_sensor_picture(unit, area, channel, picture))?
             .unwrap_or(Ok(()))
             .map_err(value_error)
+    }
+
+    /// `spectrum` has a `(magnitude, phase_step)` for every column of the channel. Magnitude is 0 to 1; values outside
+    /// are cut to that. Phase steps count from 0 to `shape(unit, area)["phase_steps"] - 1`. ValueRefused for a
+    /// magnitude that is not a number, a wrong length, a phase step out of range, or no such sound sensor or channel.
+    /// While the agent is busy connecting to FEAGI, or `send_confirmed` waits in another thread, the values are dropped
+    /// without an error: set them again.
+    fn set_sensor_spectrum(&self, py: Python<'_>, unit: usize, area: usize, channel: u16, spectrum: Vec<(f32, u32)>) -> PyResult<()> {
+        let spectrum: Vec<SpectrumColumn> = spectrum
+            .into_iter()
+            .map(|(magnitude, phase_step)| SpectrumColumn { magnitude, phase_step })
+            .collect();
+        self.run_free(py, |agent| agent.set_sensor_spectrum(unit, area, channel, &spectrum))?
+            .unwrap_or(Ok(()))
+            .map_err(value_error)
+    }
+
+    /// The number that stands for a piece of text; your program turns its text into these numbers. They go from 0 to
+    /// `2**depth - 2`. Depth is the number of bits the sensor has for a number: `shape(unit, area)["depth"]`, 16 unless
+    /// you asked for another in `UnitRequest.sensor("TextInput", depth=...)`. With 16, the largest number is 65534.
+    /// ValueRefused for a larger number, or no such text sensor or channel. While the agent is busy connecting to
+    /// FEAGI, or `send_confirmed` waits in another thread, the number is dropped without an error: set it again.
+    fn set_sensor_token(&self, py: Python<'_>, unit: usize, area: usize, channel: u16, token: u32) -> PyResult<()> {
+        self.run_free(py, |agent| agent.set_sensor_token(unit, area, channel, token))?
+            .unwrap_or(Ok(()))
+            .map_err(value_error)
+    }
+
+    /// All channels' pictures, one after another: rows from the top, then columns, then colours. A channel keeps its
+    /// last picture, even while the brain is silent; zeros before the first. None if there is no such picture area, or
+    /// while busy.
+    fn motor_picture<'py>(&self, py: Python<'py>, unit: usize, area: usize) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let picture = self.run_free(py, |agent| agent.motor_picture(unit, area).map(<[u8]>::to_vec))?.flatten();
+        Ok(picture.map(|picture| PyBytes::new(py, &picture)))
+    }
+
+    /// `(magnitude, phase_step)` of every column, channel by channel. Magnitude is 0 to 1; zeros while the brain is
+    /// silent, paused or lost. None if there is no such spectrum area, or while busy.
+    fn motor_spectrum(&self, py: Python<'_>, unit: usize, area: usize) -> PyResult<Option<Vec<(f32, u32)>>> {
+        Ok(self
+            .run_free(py, |agent| {
+                agent
+                    .motor_spectrum(unit, area)
+                    .map(|columns| columns.iter().map(|column| (column.magnitude, column.phase_step)).collect())
+            })?
+            .flatten())
+    }
+
+    /// `(x, y, confidence)` of every joint of a channel, in layer order; each 0 to 1, x and y as parts of the area. A
+    /// joint that is None must not move, and no joint may while the answer is None (no command, no permission to move,
+    /// a pause, no such channel, or busy). No speed limit applies; limit speed yourself. Without a stop time, a silent
+    /// brain leaves the last joints.
+    #[allow(clippy::type_complexity)]
+    fn read_pose(&self, py: Python<'_>, unit: usize, channel: u16) -> PyResult<Option<Vec<Option<(f32, f32, f32)>>>> {
+        Ok(self
+            .run_free(py, |agent| {
+                agent.read_pose(unit, channel).map(|joints| {
+                    joints
+                        .iter()
+                        .map(|joint| joint.map(|joint| (joint.x, joint.y, joint.confidence)))
+                        .collect()
+                })
+            })?
+            .flatten())
     }
 
     /// The number of the data frame, or None if nothing was sent
@@ -672,6 +803,21 @@ impl PyAgent {
         .map_err(ValueRefused::new_err)
     }
 
+    /// Tells the agent where an axis (0, 1 or 2) of a pointer is, after it was moved by hand or reset. `position` is 0
+    /// to 1 for a "SpatialPointer" and -1 to 1 for an "AngularPointer". It is not checked against the embodiment: a
+    /// wrong one makes the axis jump. `read_pointer` gives None for this axis until the brain commands it again.
+    /// ValueRefused for a position out of range or not a number, or if there is no such pointer, channel or axis.
+    /// AgentError while the agent is busy connecting to FEAGI or `send_confirmed` waits in another thread (try again
+    /// shortly), and after `disconnect`.
+    fn set_pointer_start_position(&self, py: Python<'_>, unit: usize, channel: u16, axis: u8, position: f32) -> PyResult<()> {
+        self.run(py, |agent| {
+            agent
+                .set_pointer_start_position(unit, channel, axis, position)
+                .map_err(|error| error.to_string())
+        })?
+        .map_err(ValueRefused::new_err)
+    }
+
     /// The axis's top speed in ranges per second, or None for the cautious limit. A changed limit ends the move and
     /// forgets the position: report it or set the start position again. The brain has to command it again.
     #[pyo3(signature = (unit, channel, axis, per_second))]
@@ -690,6 +836,14 @@ impl PyAgent {
     /// The position a servo has to move to, from 0 to 1, or None
     fn read_servo(&self, py: Python<'_>, unit: usize, channel: u16) -> PyResult<Option<f32>> {
         Ok(self.run_free(py, |agent| agent.read_servo(unit, channel))?.flatten())
+    }
+
+    /// The speed the brain asks of a servo, from 0 (stand still) to 1. Your program must apply it; `read_servo` does
+    /// not. None if the brain has said none, without permission to move, during a pause or while busy; None never means
+    /// full speed. An earlier speed can come back afterwards. Without a stop time, a silent brain leaves the last
+    /// speed.
+    fn read_servo_speed(&self, py: Python<'_>, unit: usize, channel: u16) -> PyResult<Option<f32>> {
+        Ok(self.run_free(py, |agent| agent.read_servo_speed(unit, channel))?.flatten())
     }
 
     fn report_position(&self, py: Python<'_>, unit: usize, channel: u16, position: f32) -> PyResult<()> {

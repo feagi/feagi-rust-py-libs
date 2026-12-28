@@ -60,9 +60,9 @@ while running:
 ```
 
 Nothing moves by itself. Motor reads give `None` until the brain commands a value, and the body moves only
-after `allow_motion()`, which a person decides. Once allowed, it stays allowed through a pause or a silent
-FEAGI, and the body can move again by itself when FEAGI goes on. After a new "connected", call
-`allow_motion()` again.
+after `allow_motion()`, which a person decides. Without `stop_without_brain`, once allowed, it stays allowed
+through a pause or a silent FEAGI, and the body can move again by itself when FEAGI goes on. After a new
+"connected", call `allow_motion()` again.
 
 FEAGI keeps an agent's areas by its `agent_uuid`, so run only one agent with each. Ask for all your sensors
 and motors every time: with automatic area creation on, one of the agent's that is left out, or asked for
