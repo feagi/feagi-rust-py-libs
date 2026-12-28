@@ -1,4 +1,4 @@
-# feagi-rust-py-libs
+# feagi-python-ffi
 
 High-performance Rust-powered Python libraries for FEAGI data processing, sensorimotor encoding, and agent communication.
 
@@ -8,7 +8,7 @@ Built with [PyO3](https://github.com/PyO3/pyo3) and [Maturin](https://github.com
 
 - **Data Processing**: Fast processing of sensory data to and from neuronal forms
 - **Sensorimotor System**: Efficient encoding/decoding for vision, text, and motor control
-- **Agent SDK**: Python bindings for building FEAGI agents in Rust-accelerated Python
+- **Agent**: connects a program to FEAGI over `feagi-core`'s agent library (`feagi_python_ffi.agent`)
 - **Data Structures**: Core genomic and neuron voxel data structures
 - **Serialization**: Efficient serialization/deserialization for FEAGI protocols
 
@@ -19,53 +19,63 @@ Built with [PyO3](https://github.com/PyO3/pyo3) and [Maturin](https://github.com
 Pre-built wheels are published for Linux, Windows, and macOS (x86_64 and aarch64). Prefer this so you do not need a Rust toolchain:
 
 ```bash
-pip install feagi-rust-py-libs
+pip install feagi-python-ffi
 ```
 
 ### From TestPyPI (staging)
 
 ```bash
-pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ feagi-rust-py-libs
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ feagi-python-ffi
 ```
 
 ### Building from source
 
-If pip falls back to building from source (e.g. no wheel for your platform), you need **Rust 1.85 or newer**. A transitive dependency uses the Rust 2024 edition, which is not supported by older Cargo/Rust.
+If pip falls back to building from source (e.g. no wheel for your platform), you need **Rust 1.99 or newer**, which `feagi-core` requires.
 
 - Check version: `rustc --version` and `cargo --version`
 - Install or upgrade: <https://rustup.rs/> then `rustup update stable`
-- Then: `pip install feagi-rust-py-libs`
+- Then: `pip install feagi-python-ffi`
 
 ## Usage
 
 This library is primarily used by the FEAGI Python SDK and agent applications. Most Python classes are named after their Rust counterparts, with internal wrapper classes prefixed with "Py".
 
-## Agent heartbeats
+## Agent
 
-`PyAgentClient` keeps its FEAGI session alive from a background worker thread. FEAGI prunes an agent
-that sends nothing inbound for `zmq.client_heartbeat_timeout`, and data FEAGI pushes to the agent does
-not count, so a controller loop that pauses must not stop the heartbeats.
+`feagi_python_ffi.agent` is a thin layer over the agent library of `feagi-core`. A program asks for its
+sensors and motors with `UnitRequest`, then loops:
 
-- The worker starts when `connect()` first succeeds and lives as long as the client object. It wakes
-  at a fraction of `heartbeat_interval_secs` and sends through the same rate limit as the heartbeats
-  piggybacked on send/receive calls, so the configured interval is never exceeded. With
-  `heartbeat_interval_secs` unset or <= 0 no worker runs.
-- The worker never touches Python or the GIL and skips a turn while another call holds the client.
-  `disconnect()` and `reconnect()` stop it before taking the client lock; `reconnect()` restarts it.
-- Each heartbeat first drains FEAGI's pending replies, so acknowledgements never pile up in front of
-  the deregistration reply that `disconnect()` waits for.
-- A heartbeat send error is stored; the next send/receive/device-configuration call raises it once as
-  `RuntimeError("Background heartbeat failed: ...")` (so the transport-failure recovery path runs), and
-  `last_heartbeat_error()` reads it without clearing.
+```python
+from feagi_python_ffi import agent
 
-Tests: unit tests in `src/feagi_agent_sdk/py_agent_client/heartbeat_tests.rs`; integration tests in
-`tests/heartbeat_liveness_tests.rs` run a real FEAGI agent server over ZMQ (`cargo test`).
+body = agent.Agent("name", "127.0.0.1", 7446, [
+    agent.UnitRequest.sensor("Proximity"),
+    agent.UnitRequest.motor("PositionalServo"),
+], agent_uuid=agent_uuid)              # make it once with str(uuid.uuid4()), then keep it
+while running:
+    event = body.next_event(0.02)      # "nothing", "connected", "not_connected", "burst", "paused", "lost"
+    body.set_sensor(0, 0, 0, [0.5])    # unit, area, channel, values
+    body.send()
+    target = body.read_servo(1, 0)     # None until the brain commands it
+```
+
+Nothing moves by itself. Motor reads give `None` until the brain commands a value, and the body moves only
+after `allow_motion()`, which a person decides. Without `stop_without_brain`, once allowed, it stays allowed
+through a pause or a silent FEAGI, and the body can move again by itself when FEAGI goes on. After a new
+"connected", call `allow_motion()` again.
+
+FEAGI keeps an agent's areas by its `agent_uuid`, so run only one agent with each. Ask for all your sensors
+and motors every time: with automatic area creation on, one of the agent's that is left out, or asked for
+under another kind or group, is deleted with its wiring. Before you call `allow_motion()`, check
+`changed_motors` of the "connected" event: the places in your list of the motors changed since motion was
+last allowed. An empty list does not mean the brain or its wiring is the same. `allow_motion()` returns
+`False` until `next_event` has returned "connected".
 
 ## Percentage coder functions
 
 `connector_core` exposes feagi-sensorimotor's percentage coder interface:
 `percentage_coding_variant`, `decode_percentage_from_z_indexes`, `encode_percentage_to_z_indexes`,
-`target_to_z_bin` and `validate_physical_range` (`from feagi_rust_py_libs import connector_core`).
+`target_to_z_bin` and `validate_physical_range` (`from feagi_python_ffi import connector_core`).
 A unit is passed as the agent registration JSON carries it: the section key
 (`output_units_and_decoder_properties` or `input_units_and_encoder_properties`), the unit key
 (for example `PositionalServo`) and the unit definition object as a JSON string. Rust derives the
@@ -78,17 +88,14 @@ Python tests in `tests/test_percentage_coding.py` (run `pytest` after `maturin d
 
 ## Build against local feagi-core
 
-1. Keep `feagi-core` next to this folder (`FEAGI-2.0/feagi-core`, `FEAGI-2.0/feagi-rust-py-libs`).
-2. Copy the `[patch.crates-io]` block of `.cargo/config.toml.example` into `.cargo/config.toml`. It points
-   the `feagi-*` crates at `../feagi-core/crates/...`.
-3. Build with maturin (`pyproject.toml` uses it as the build backend): `maturin build --release` makes a
+1. Add to `.cargo/config.toml`, with the path to your checkout, and don't commit it:
+
+   ```toml
+   [patch.crates-io]
+   feagi = { path = "../feagi-core" }
+   ```
+2. Build with maturin (`pyproject.toml` uses it as the build backend): `maturin build --release` makes a
    wheel in `target/wheels/`; `maturin develop` installs into the active venv (used by `pytest`).
-   (The exact flags are not scripted in this repo; `--release` is the usual choice.)
-4. Studio dev (`tauri dev`, folder `venv-dev`) looks for the newest `feagi_rust_py_libs` wheel in the
-   sibling `feagi-rust-py-libs/target/wheels` (override with `FEAGI_RUST_PY_LIBS_WHEELS`) and installs it
-   with `--find-links`. A rebuilt wheel changes the dev-install fingerprint, so `venv-dev` refreshes.
-   With no wheel there, Studio logs a warning and uses PyPI.
-5. Do not commit the patch block in `.cargo/config.toml` when publishing wheels.
 
 ## Documentation
 

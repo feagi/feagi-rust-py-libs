@@ -1888,7 +1888,7 @@ impl PyConnectorAgent {
                 }
             }
             Err(PyTypeError::new_err(
-                "motor_unit must be MotorCorticalUnit (feagi_rust_py_libs.data_structures.genomic) \
+                "motor_unit must be MotorCorticalUnit (feagi_python_ffi.data_structures.genomic) \
                  or a 1-tuple containing it",
             ))
         }

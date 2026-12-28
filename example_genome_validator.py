@@ -7,7 +7,7 @@ same source of truth as feagi-core, with zero code duplication.
 """
 
 import json
-from feagi_rust_py_libs.genome import validate_genome, auto_fix_genome, PyValidationResult
+from feagi_python_ffi.genome import validate_genome, auto_fix_genome, PyValidationResult
 
 # Example genome with issues
 genome_with_issues = {

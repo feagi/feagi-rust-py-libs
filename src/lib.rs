@@ -7,7 +7,7 @@ mod feagi_data_structures;
 mod py_error;
 mod useful_macros;
 pub use feagi_data_serialization as feagi_serialization;
-pub mod feagi_agent_sdk;
+pub mod agent;
 mod feagi_connector_core;
 mod feagi_evo;
 
@@ -64,7 +64,7 @@ macro_rules! add_python_class {
 
 /// Core Module, accessible to users
 #[pymodule]
-fn feagi_rust_py_libs(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn feagi_python_ffi(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     //region Feagi Data Structures
 
     // Genomic
@@ -432,29 +432,23 @@ fn feagi_rust_py_libs(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     //endregion
 
-    //region FEAGI Agent SDK
-    feagi_agent_sdk::register_module(py, m)?;
-    // Set __name__ and register in sys.modules so
-    // "from feagi_rust_py_libs.feagi_agent import ..." works.
-    let feagi_agent_module = m.getattr("feagi_agent")?.cast_into::<PyModule>()?;
-    feagi_agent_module.setattr("__name__", "feagi_rust_py_libs.feagi_agent")?;
-    feagi_agent_module.setattr("__package__", "feagi_rust_py_libs")?;
-    register_submodule_in_sys_modules(py, "feagi_rust_py_libs.feagi_agent", &feagi_agent_module)?;
+    //region Agent
+    agent::register_module(py, m)?;
     //endregion
 
     //region FEAGI Evo (Genome Validation)
     feagi_evo::validator::register_module(py, m)?;
-    // Set __name__ and register in sys.modules so "from feagi_rust_py_libs.genome import ..." works
+    // Set __name__ and register in sys.modules so "from feagi_python_ffi.genome import ..." works
     let genome_module = m.getattr("genome")?.cast_into::<PyModule>()?;
-    genome_module.setattr("__name__", "feagi_rust_py_libs.genome")?;
-    genome_module.setattr("__package__", "feagi_rust_py_libs")?;
-    register_submodule_in_sys_modules(py, "feagi_rust_py_libs.genome", &genome_module)?;
+    genome_module.setattr("__name__", "feagi_python_ffi.genome")?;
+    genome_module.setattr("__package__", "feagi_python_ffi")?;
+    register_submodule_in_sys_modules(py, "feagi_python_ffi.genome", &genome_module)?;
 
     feagi_evo::connectome::register_module(py, m)?;
     let connectome_module = m.getattr("connectome")?.cast_into::<PyModule>()?;
-    connectome_module.setattr("__name__", "feagi_rust_py_libs.connectome")?;
-    connectome_module.setattr("__package__", "feagi_rust_py_libs")?;
-    register_submodule_in_sys_modules(py, "feagi_rust_py_libs.connectome", &connectome_module)?;
+    connectome_module.setattr("__name__", "feagi_python_ffi.connectome")?;
+    connectome_module.setattr("__package__", "feagi_python_ffi")?;
+    register_submodule_in_sys_modules(py, "feagi_python_ffi.connectome", &connectome_module)?;
     //endregion
 
     Ok(())

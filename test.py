@@ -1,5 +1,5 @@
 
-import feagi_rust_py_libs as frp
+import feagi_python_ffi as frp
 import numpy as np
 
 agent = frp.connector_core.ConnectorAgent()

@@ -71,16 +71,14 @@ jobs:
           - runner: ubuntu-22.04
             target: x86_64
           - runner: ubuntu-22.04
-            target: x86
-          - runner: ubuntu-22.04
             target: aarch64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.88
+      - name: Install Rust 1.99
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.88"
+          toolchain: "1.99"
 
       - name: Update Cargo.toml version
         run: |
@@ -109,7 +107,7 @@ jobs:
           CFLAGS_aarch64_unknown_linux_gnu: ${{ matrix.platform.target == 'aarch64' && '-D__ARM_ARCH=8' || '' }}
           SCCACHE_DISABLE: ${{ matrix.platform.target == 'aarch64' && '1' || '' }}
         with:
-          rust-toolchain: "1.88"
+          rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
           # NEVER use sccache: ${{ matrix.platform.bool }} — YAML false becomes string "false", JS truthy, sccache stays ON.
@@ -143,7 +141,7 @@ jobs:
                 apk add --no-cache gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
               fi
             else
-              # For x86_64/x86: install system OpenSSL
+              # For x86_64: install system OpenSSL
               if command -v yum >/dev/null 2>&1; then
                 yum install -y openssl-devel pkgconfig
               elif command -v dnf >/dev/null 2>&1; then
@@ -176,16 +174,14 @@ jobs:
           - runner: ubuntu-22.04
             target: x86_64
           - runner: ubuntu-22.04
-            target: x86
-          - runner: ubuntu-22.04
             target: aarch64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.88
+      - name: Install Rust 1.99
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.88"
+          toolchain: "1.99"
 
       - name: Update Cargo.toml version
         run: |
@@ -214,7 +210,7 @@ jobs:
           CFLAGS_aarch64_unknown_linux_musl: ${{ matrix.platform.target == 'aarch64' && '-D__ARM_ARCH=8' || '' }}
           SCCACHE_DISABLE: ${{ matrix.platform.target == 'aarch64' && '1' || '' }}
         with:
-          rust-toolchain: "1.88"
+          rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
           sccache: false
@@ -246,7 +242,7 @@ jobs:
                 apk add --no-cache gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
               fi
             else
-              # For x86_64/x86: install system OpenSSL
+              # For x86_64: install system OpenSSL
               if command -v yum >/dev/null 2>&1; then
                 yum install -y openssl-devel pkgconfig
               elif command -v dnf >/dev/null 2>&1; then
@@ -279,15 +275,13 @@ jobs:
         platform:
           - runner: windows-latest
             target: x64
-          - runner: windows-latest
-            target: x86
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.88
+      - name: Install Rust 1.99
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.88"
+          toolchain: "1.99"
 
       - name: Update Cargo.toml version
         shell: bash
@@ -314,7 +308,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
-          rust-toolchain: "1.88"
+          rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
           sccache: true
@@ -337,10 +331,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.88
+      - name: Install Rust 1.99
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.88"
+          toolchain: "1.99"
 
       - name: Update Cargo.toml version
         run: |
@@ -366,7 +360,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
-          rust-toolchain: "1.88"
+          rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
           sccache: true
@@ -382,10 +376,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.88
+      - name: Install Rust 1.99
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.88"
+          toolchain: "1.99"
 
       - name: Update Cargo.toml version
         run: |
@@ -397,7 +391,7 @@ jobs:
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
-          rust-toolchain: "1.88"
+          rust-toolchain: "1.99"
           command: sdist
           args: --out dist
       - name: Upload sdist
@@ -418,7 +412,7 @@ jobs:
       needs.sdist.result == 'success'
     environment:
       name: pypi
-      url: https://pypi.org/project/feagi-rust-py-libs/
+      url: https://pypi.org/project/feagi-python-ffi/
     permissions:
       id-token: write
       contents: write
@@ -462,7 +456,7 @@ jobs:
           fi
           
           echo ""
-          echo "📦 Publishing feagi-rust-py-libs"
+          echo "📦 Publishing feagi-python-ffi"
           echo "  Version: $VERSION"
           echo "  Pre-release: $IS_PRERELEASE"
           echo "  Package: $PACKAGE_NAME"
@@ -506,7 +500,7 @@ jobs:
         run: |
           VERSION="${{ needs.validate-version.outputs.version }}"
           IS_PRERELEASE="${{ needs.validate-version.outputs.is_prerelease }}"
-          PACKAGE_NAME="feagi_rust_py_libs"
+          PACKAGE_NAME="feagi_python_ffi"
           
           echo "✅ Successfully published $PACKAGE_NAME==$VERSION to PyPI"
           echo ""
@@ -528,9 +522,9 @@ jobs:
           
           echo ""
           echo "📦 Published platforms:"
-          echo "  - ✅ Linux wheels (x86_64, x86, aarch64)"
+          echo "  - ✅ Linux wheels (x86_64, aarch64)"
           echo "  - ⚠️  MuslLinux wheels (best effort)"
-          echo "  - ✅ Windows wheels (x64, x86)"
+          echo "  - ✅ Windows wheels (x64)"
           echo "  - ✅ macOS wheels (aarch64, x86_64)"
           echo "  - ✅ Source distribution"
           echo ""
