@@ -17,14 +17,13 @@ name = "feagi_rust_py_libs"
 crate-type = ["cdylib"]
 
 # FEAGI crates — resolve from crates.io (currently 0.0.72).
-# feagi-core is pinned to one commit until it is on crates.io
 [dependencies]
 # Unify to zune-jpeg 0.5.8 (0.5.7 fails on Rust 1.78+ target_feature/unsafe; 0.5.8 requires Rust 1.87)
 zune-jpeg = "0.5.8"
 # Transitive via feagi crates; 0.25.10+ requires rustc 1.88.
 image = ">=0.25.8, <0.25.10"
 # FEAGI, only through its outer crate
-feagi-core = { git = "https://github.com/feagi/feagi-core", rev = "6cd9ae1a3ade606bd01d631b2b7eafb4a97872ac", default-features = false, features = ["std", "zenoh_ws", "zenoh_shm"] }
+feagi-core = { package = "feagi", version = "0.1.3", default-features = false, features = ["std", "zenoh_ws", "zenoh_shm"] }
 feagi-sensorimotor = { version = "^0.0.72" }
 feagi-serialization = { version = "^0.0.72" }
 feagi_data_structures = { package = "feagi-structures", version = "^0.0.72" }
@@ -38,6 +37,13 @@ tracing = "0.1.43"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 tokenizers = "0.15.2"
 heck = "0.5"
+# The manifest digest of an embedded genome
+sha2 = "0.10"
+
+[dev-dependencies]
+# Connectome test fixtures
+feagi-npu-neural = "^0.0.72"
+ahash = "0.8"
 
 
 [build-dependencies]

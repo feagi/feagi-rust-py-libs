@@ -5,7 +5,8 @@ use feagi_core::interop::transport::zenoh::zenoh_configuration::ZenohConfigurati
 use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
 use feagi_core::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError, LostReason, ValueShape};
 use feagi_core::pns::description::{CommandStep, DescriptionRecord, UnitDescription};
-use feagi_core::pns::registration::FeagiAgentIdentifier;
+use feagi_core::pns::motor_gate::SpeedLimit;
+use feagi_core::pns::registration::{AgentUuidBytes, FeagiAgentIdentifier, UnitSet};
 use feagi_core::pns::safe_stop::SafeStop;
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -139,7 +140,7 @@ impl PyUnitRequest {
     }
 }
 
-/// What happened. `kind` is one of `nothing`, `connected`, `not_connected`, `burst`, `paused`, `lost`
+/// What happened. `kind` is one of `nothing`, `connected`, `not_connected`, `burst`, `paused`, `lost`, `unknown`
 #[pyclass(name = "Event", module = "feagi_rust_py_libs.agent", get_all)]
 #[derive(Default)]
 pub struct PyEvent {
@@ -155,8 +156,21 @@ pub struct PyEvent {
     burst_period_us: Option<u32>,
     /// Why no connection could be made
     error: Option<String>,
-    /// `silence`, `brain_stopping`, `areas_changed` or `replaced`
+    /// `silence`, `registration_ended`, `brain_stopping`, `areas_changed`, `replaced` or `unknown`
     lost_reason: Option<&'static str>,
+    /// Of `connected`: the group of each unit in the brain, in the order of the units
+    groups: Option<Vec<u16>>,
+    /// Of `connected`: places of the motors changed since motion was last allowed. If any, a person looks first
+    changed_motors: Option<Vec<u16>>,
+    /// Of `connected`: the same for sensors
+    changed_sensors: Option<Vec<u16>>,
+    /// Of `connected`: units the brain deleted, as they weren't asked for any more
+    deleted_units: Option<u8>,
+}
+
+/// The places in the set, as a Python list. `u16`, as Python gets a list of `u8` as bytes
+fn places(units: UnitSet) -> Vec<u16> {
+    units.iter().map(u16::from).collect()
 }
 
 fn lost_reason(reason: LostReason) -> &'static str {
@@ -165,6 +179,8 @@ fn lost_reason(reason: LostReason) -> &'static str {
         LostReason::BrainStopping => "brain_stopping",
         LostReason::AreasChanged => "areas_changed",
         LostReason::Replaced => "replaced",
+        LostReason::RegistrationEnded => "registration_ended",
+        _ => "unknown",
     }
 }
 
@@ -175,7 +191,18 @@ fn event_of(agent: &FeagiAgent, event: AgentEvent) -> PyEvent {
     };
     match event {
         AgentEvent::Nothing => kind("nothing"),
-        AgentEvent::Connected => kind("connected"),
+        AgentEvent::Connected {
+            groups,
+            changed_motors,
+            changed_sensors,
+            deleted_units,
+        } => PyEvent {
+            groups: Some(groups.to_vec()),
+            changed_motors: Some(places(changed_motors)),
+            changed_sensors: Some(places(changed_sensors)),
+            deleted_units: Some(deleted_units),
+            ..kind("connected")
+        },
         AgentEvent::NotConnected(error) => PyEvent {
             error: Some(error.to_string()),
             ..kind("not_connected")
@@ -195,6 +222,7 @@ fn event_of(agent: &FeagiAgent, event: AgentEvent) -> PyEvent {
             lost_reason: Some(lost_reason(reason)),
             ..kind("lost")
         },
+        _ => kind("unknown"),
     }
 }
 
@@ -220,17 +248,24 @@ fn leave(agent: &mut Option<FeagiAgent>) {
     }
 }
 
-/// The workers of named agents that are gone, for as long as they still run. An attempt of theirs could land after the
-/// registration of a new agent of the same name, and replace it
-static LEAVING: Mutex<Vec<(String, Weak<()>)>> = Mutex::new(Vec::new());
+/// The workers of agents that are gone, for as long as they still run. An attempt of theirs could land after the
+/// registration of a new agent with the same UUID, and replace it
+static LEAVING: Mutex<Vec<(AgentUuidBytes, Weak<()>)>> = Mutex::new(Vec::new());
 
-fn leaving() -> MutexGuard<'static, Vec<(String, Weak<()>)>> {
+fn leaving() -> MutexGuard<'static, Vec<(AgentUuidBytes, Weak<()>)>> {
     LEAVING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Makes the calls to `next_event`, which can take seconds while FEAGI is away, one at a time. Ends when the `Agent` is
 /// gone. Nothing waits for it to end
-fn work(agent: &Shared, closing: &AtomicBool, before: &[Weak<()>], asked: &Receiver<Duration>, answers: &Sender<PyEvent>) {
+fn work(
+    agent: &Shared,
+    closing: &AtomicBool,
+    untold_connected: &AtomicBool,
+    before: &[Weak<()>],
+    asked: &Receiver<Duration>,
+    answers: &Sender<PyEvent>,
+) {
     while let Ok(wait) = asked.recv() {
         let start = Instant::now();
         while before.iter().any(|worker| worker.strong_count() > 0) && start.elapsed() < wait {
@@ -256,6 +291,9 @@ fn work(agent: &Shared, closing: &AtomicBool, before: &[Weak<()>], asked: &Recei
                 let Some(agent) = held.as_mut() else { return };
                 let event = agent.next_event(left.min(WORKER_SLICE));
                 if !matches!(event, AgentEvent::Nothing) || start.elapsed() >= wait {
+                    if matches!(event, AgentEvent::Connected { .. }) {
+                        untold_connected.store(true, Ordering::SeqCst);
+                    }
                     break event_of(agent, event);
                 }
             }
@@ -284,8 +322,10 @@ pub struct PyAgent {
     agent: Shared,
     events: Mutex<Events>,
     closing: Arc<AtomicBool>,
-    name: String,
+    agent_uuid: AgentUuidBytes,
     worker: Weak<()>,
+    /// The worker got `connected`, and the program didn't yet: motion can't be allowed before it did
+    untold_connected: Arc<AtomicBool>,
     /// The last call found the agent held by an attempt: the next ones don't wait for it
     is_busy: AtomicBool,
 }
@@ -330,9 +370,25 @@ impl PyAgent {
 }
 
 impl PyAgent {
+    fn give_speed_limit(&self, py: Python<'_>, unit: usize, channel: u16, limit: SpeedLimit) -> PyResult<()> {
+        self.run(py, |agent| {
+            agent.set_speed_limit(unit, channel, limit).map_err(|error| error.to_string())
+        })?
+        .map_err(ValueRefused::new_err)
+    }
+
+    fn give_pointer_speed_limit(&self, py: Python<'_>, unit: usize, channel: u16, axis: u8, limit: SpeedLimit) -> PyResult<()> {
+        self.run(py, |agent| {
+            agent
+                .set_pointer_speed_limit(unit, channel, axis, limit)
+                .map_err(|error| error.to_string())
+        })?
+        .map_err(ValueRefused::new_err)
+    }
+
     fn remember_worker(&self) {
-        if !self.name.is_empty() && self.worker.strong_count() > 0 {
-            leaving().push((self.name.clone(), self.worker.clone()));
+        if self.worker.strong_count() > 0 {
+            leaving().push((self.agent_uuid, self.worker.clone()));
         }
     }
 }
@@ -350,17 +406,20 @@ impl Drop for PyAgent {
 
 #[pymethods]
 impl PyAgent {
-    /// `name` may be empty. `host` and `port` say where FEAGI listens. A unit is named later by its place in `units`
+    /// `name` may be empty. `host` and `port` say where FEAGI listens. A unit is named later by its place in `units`.
+    /// FEAGI keeps this agent's areas by `agent_uuid`: make it once, keep it, and run one program per UUID
     #[new]
-    #[pyo3(signature = (name, host, port, units, *, shared_memory=None))]
+    #[pyo3(signature = (name, host, port, units, *, agent_uuid, shared_memory=None))]
     fn new(
         py: Python<'_>,
         name: &str,
         host: &str,
         port: u16,
         units: Vec<PyUnitRequest>,
+        agent_uuid: &str,
         shared_memory: Option<bool>,
     ) -> PyResult<Self> {
+        let agent_uuid = AgentUuidBytes::from_uuid_text(agent_uuid).map_err(|error| PyValueError::new_err(error.to_string()))?;
         let identifier = match name {
             "" => None,
             name => Some(FeagiAgentIdentifier::try_new(name).map_err(|error| PyValueError::new_err(error.to_string()))?),
@@ -378,18 +437,19 @@ impl PyAgent {
                 network.set_shared_memory(allow);
             }
             let network = network.build().map_err(|error| AgentError::new_err(error.to_string()))?;
-            FeagiAgent::new(network, identifier, &requests, SafeStop::LeftToController)
+            FeagiAgent::new(network, agent_uuid, identifier, &requests, SafeStop::LeftToController)
                 .map_err(|error| UnitRequestError::new_err(error.to_string()))
         })?;
         let agent: Shared = Arc::new(Mutex::new(Some(agent)));
         let closing = Arc::new(AtomicBool::new(false));
         let (ask, asked) = mpsc::channel();
         let (answer, answers) = mpsc::channel();
-        let (workers_agent, workers_closing) = (agent.clone(), closing.clone());
+        let untold_connected = Arc::new(AtomicBool::new(false));
+        let (workers_agent, workers_closing, workers_untold) = (agent.clone(), closing.clone(), untold_connected.clone());
         let before: Vec<Weak<()>> = {
             let mut leaving = leaving();
             leaving.retain(|(_, worker)| worker.strong_count() > 0);
-            leaving.iter().filter(|(left, _)| left == name).map(|(_, worker)| worker.clone()).collect()
+            leaving.iter().filter(|(left, _)| *left == agent_uuid).map(|(_, worker)| worker.clone()).collect()
         };
         let alive = Arc::new(());
         let worker = Arc::downgrade(&alive);
@@ -397,7 +457,7 @@ impl PyAgent {
             .name("feagi-agent".into())
             .spawn(move || {
                 let _alive = alive;
-                work(&workers_agent, &workers_closing, &before, &asked, &answer)
+                work(&workers_agent, &workers_closing, &workers_untold, &before, &asked, &answer)
             })
             .map_err(|error| AgentError::new_err(error.to_string()))?;
         Ok(Self {
@@ -408,8 +468,9 @@ impl PyAgent {
                 is_asked: false,
             }),
             closing,
-            name: name.to_owned(),
+            agent_uuid,
             worker,
+            untold_connected,
             is_busy: AtomicBool::new(false),
         })
     }
@@ -432,6 +493,9 @@ impl PyAgent {
             match events.answers.recv_timeout(wait.max(BUSY_AFTER)) {
                 Ok(event) => {
                     events.is_asked = false;
+                    if event.kind == "connected" {
+                        self.untold_connected.store(false, Ordering::SeqCst);
+                    }
                     Ok(event)
                 }
                 Err(RecvTimeoutError::Timeout) => Ok(PyEvent {
@@ -472,9 +536,24 @@ impl PyAgent {
         self.run(py, |agent| agent.set_motor_rate(motor_rate_hz))
     }
 
-    /// Lets the brain move the body. A person decides this, never the program by itself. False if no brain runs
+    /// Lets the brain move the body. A person decides this, never the program by itself. Check `changed_motors` first.
+    /// Stays allowed through a pause or a silent FEAGI, until the registration ends. False while not registered, and
+    /// until `next_event` returned "connected".
     fn allow_motion(&self, py: Python<'_>) -> PyResult<bool> {
-        Ok(self.run_free(py, |agent| agent.allow_motion())?.unwrap_or(false))
+        let untold = &self.untold_connected;
+        Ok(self
+            .run_free(py, |agent| !untold.load(Ordering::SeqCst) && agent.allow_motion())?
+            .unwrap_or(false))
+    }
+
+    /// Places of the motors changed since motion was last allowed, see `changed_motors` of `connected`
+    fn changed_motors(&self, py: Python<'_>) -> PyResult<Vec<u16>> {
+        self.run(py, |agent| places(agent.changed_motors()))
+    }
+
+    /// If the agent no longer tries to connect by itself, as another program has its UUID. `connect_again` tries again
+    fn has_stopped_connecting(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.run_free(py, |agent| agent.has_stopped_connecting())?.unwrap_or(false))
     }
 
     fn may_move(&self, py: Python<'_>) -> PyResult<bool> {
@@ -593,14 +672,19 @@ impl PyAgent {
         .map_err(ValueRefused::new_err)
     }
 
+    /// The axis's top speed in ranges per second, or None for the cautious limit. A changed limit ends the move and
+    /// forgets the position: report it or set the start position again. The brain has to command it again.
     #[pyo3(signature = (unit, channel, axis, per_second))]
-    fn set_pointer_top_speed(&self, py: Python<'_>, unit: usize, channel: u16, axis: u8, per_second: Option<f32>) -> PyResult<f32> {
-        self.run(py, |agent| {
-            agent
-                .set_pointer_top_speed(unit, channel, axis, per_second)
-                .map_err(|error| error.to_string())
-        })?
-        .map_err(ValueRefused::new_err)
+    fn set_pointer_top_speed(&self, py: Python<'_>, unit: usize, channel: u16, axis: u8, per_second: Option<f32>) -> PyResult<()> {
+        self.give_pointer_speed_limit(py, unit, channel, axis, speed_limit(per_second))
+    }
+
+    /// Leaves the speed to your program. A read gives the whole target at once, and nothing is held as stuck. Your
+    /// program must limit speed and force, handle a blocked joint and report positions. A wrong report makes the joint
+    /// jump, so leave out failed reads and never let a position wrap from 1 to 0. When reads give None, stop the body
+    /// under control and keep holding the load.
+    fn set_pointer_speed_by_controller(&self, py: Python<'_>, unit: usize, channel: u16, axis: u8) -> PyResult<()> {
+        self.give_pointer_speed_limit(py, unit, channel, axis, SpeedLimit::ByController)
     }
 
     /// The position a servo has to move to, from 0 to 1, or None
@@ -623,13 +707,24 @@ impl PyAgent {
         .map_err(ValueRefused::new_err)
     }
 
+    /// The servo's top speed in ranges per second, or None for the cautious limit. A changed limit ends the move and
+    /// forgets the position: report it or set the start position again. The brain has to command it again.
     #[pyo3(signature = (unit, channel, per_second))]
-    fn set_top_speed(&self, py: Python<'_>, unit: usize, channel: u16, per_second: Option<f32>) -> PyResult<f32> {
-        self.run(py, |agent| {
-            agent.set_top_speed(unit, channel, per_second).map_err(|error| error.to_string())
-        })?
-        .map_err(ValueRefused::new_err)
+    fn set_top_speed(&self, py: Python<'_>, unit: usize, channel: u16, per_second: Option<f32>) -> PyResult<()> {
+        self.give_speed_limit(py, unit, channel, speed_limit(per_second))
     }
+
+    /// Leaves the speed to your program. A read gives the whole target at once, and nothing is held as stuck. Your
+    /// program must limit speed and force, handle a blocked joint and report positions. A wrong report makes the joint
+    /// jump, so leave out failed reads and never let a position wrap from 1 to 0. When reads give None, stop the body
+    /// under control and keep holding the load.
+    fn set_speed_by_controller(&self, py: Python<'_>, unit: usize, channel: u16) -> PyResult<()> {
+        self.give_speed_limit(py, unit, channel, SpeedLimit::ByController)
+    }
+}
+
+fn speed_limit(per_second: Option<f32>) -> SpeedLimit {
+    per_second.map_or(SpeedLimit::Cautious, SpeedLimit::TopSpeed)
 }
 
 pub(crate) fn register_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {

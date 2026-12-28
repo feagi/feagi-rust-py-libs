@@ -51,7 +51,7 @@ from feagi_rust_py_libs import agent
 body = agent.Agent("name", "127.0.0.1", 7446, [
     agent.UnitRequest.sensor("Proximity"),
     agent.UnitRequest.motor("PositionalServo"),
-])
+], agent_uuid=agent_uuid)              # make it once with str(uuid.uuid4()), then keep it
 while running:
     event = body.next_event(0.02)      # "nothing", "connected", "not_connected", "burst", "paused", "lost"
     body.set_sensor(0, 0, 0, [0.5])    # unit, area, channel, values
@@ -60,8 +60,16 @@ while running:
 ```
 
 Nothing moves by itself. Motor reads give `None` until the brain commands a value, and the body moves only
-after `allow_motion()`, which a person decides. It is not allowed again by itself after a pause or a lost
-connection. While FEAGI is being connected, calls don't wait for it.
+after `allow_motion()`, which a person decides. Once allowed, it stays allowed through a pause or a silent
+FEAGI, and the body can move again by itself when FEAGI goes on. After a new "connected", call
+`allow_motion()` again.
+
+FEAGI keeps an agent's areas by its `agent_uuid`, so run only one agent with each. Ask for all your sensors
+and motors every time: with automatic area creation on, one of the agent's that is left out, or asked for
+under another kind or group, is deleted with its wiring. Before you call `allow_motion()`, check
+`changed_motors` of the "connected" event: the places in your list of the motors changed since motion was
+last allowed. An empty list does not mean the brain or its wiring is the same. `allow_motion()` returns
+`False` until `next_event` has returned "connected".
 
 ## Percentage coder functions
 
@@ -83,8 +91,8 @@ Python tests in `tests/test_percentage_coding.py` (run `pytest` after `maturin d
 1. Add to `.cargo/config.toml`, with the path to your checkout, and don't commit it:
 
    ```toml
-   [patch."https://github.com/feagi/feagi-core"]
-   feagi-core = { path = "../feagi-core" }
+   [patch.crates-io]
+   feagi = { path = "../feagi-core" }
    ```
 2. Build with maturin (`pyproject.toml` uses it as the build backend): `maturin build --release` makes a
    wheel in `target/wheels/`; `maturin develop` installs into the active venv (used by `pytest`).

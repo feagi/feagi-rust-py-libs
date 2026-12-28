@@ -71,8 +71,6 @@ jobs:
           - runner: ubuntu-22.04
             target: x86_64
           - runner: ubuntu-22.04
-            target: x86
-          - runner: ubuntu-22.04
             target: aarch64
     steps:
       - uses: actions/checkout@v4
@@ -143,7 +141,7 @@ jobs:
                 apk add --no-cache gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
               fi
             else
-              # For x86_64/x86: install system OpenSSL
+              # For x86_64: install system OpenSSL
               if command -v yum >/dev/null 2>&1; then
                 yum install -y openssl-devel pkgconfig
               elif command -v dnf >/dev/null 2>&1; then
@@ -175,8 +173,6 @@ jobs:
         platform:
           - runner: ubuntu-22.04
             target: x86_64
-          - runner: ubuntu-22.04
-            target: x86
           - runner: ubuntu-22.04
             target: aarch64
     steps:
@@ -246,7 +242,7 @@ jobs:
                 apk add --no-cache gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
               fi
             else
-              # For x86_64/x86: install system OpenSSL
+              # For x86_64: install system OpenSSL
               if command -v yum >/dev/null 2>&1; then
                 yum install -y openssl-devel pkgconfig
               elif command -v dnf >/dev/null 2>&1; then
@@ -279,8 +275,6 @@ jobs:
         platform:
           - runner: windows-latest
             target: x64
-          - runner: windows-latest
-            target: x86
     steps:
       - uses: actions/checkout@v4
 
@@ -528,9 +522,9 @@ jobs:
           
           echo ""
           echo "📦 Published platforms:"
-          echo "  - ✅ Linux wheels (x86_64, x86, aarch64)"
+          echo "  - ✅ Linux wheels (x86_64, aarch64)"
           echo "  - ⚠️  MuslLinux wheels (best effort)"
-          echo "  - ✅ Windows wheels (x64, x86)"
+          echo "  - ✅ Windows wheels (x64)"
           echo "  - ✅ macOS wheels (aarch64, x86_64)"
           echo "  - ✅ Source distribution"
           echo ""
