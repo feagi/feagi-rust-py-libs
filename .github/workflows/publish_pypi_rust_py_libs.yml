@@ -108,6 +108,8 @@ jobs:
           SCCACHE_DISABLE: ${{ matrix.platform.target == 'aarch64' && '1' || '' }}
         with:
           maturin-version: v1.16.0
+          # Pinned: a newer image (2026-12) fails with "Exec format error"; this one built 0.0.136. Empty = default image.
+          container: ${{ matrix.platform.target == 'aarch64' && 'ghcr.io/rust-cross/manylinux2014-cross@sha256:32c92568ebee8db53e0598c21bcd06a6dd1649d45d507646a8a49313c50325f8' || '' }}
           rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
