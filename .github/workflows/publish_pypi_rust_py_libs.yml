@@ -107,6 +107,7 @@ jobs:
           CFLAGS_aarch64_unknown_linux_gnu: ${{ matrix.platform.target == 'aarch64' && '-D__ARM_ARCH=8' || '' }}
           SCCACHE_DISABLE: ${{ matrix.platform.target == 'aarch64' && '1' || '' }}
         with:
+          maturin-version: v1.16.0
           rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
@@ -210,6 +211,7 @@ jobs:
           CFLAGS_aarch64_unknown_linux_musl: ${{ matrix.platform.target == 'aarch64' && '-D__ARM_ARCH=8' || '' }}
           SCCACHE_DISABLE: ${{ matrix.platform.target == 'aarch64' && '1' || '' }}
         with:
+          maturin-version: v1.16.0
           rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
@@ -308,6 +310,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
+          maturin-version: v1.16.0
           rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
@@ -360,6 +363,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
+          maturin-version: v1.16.0
           rust-toolchain: "1.99"
           target: ${{ matrix.platform.target }}
           args: --release --out dist --find-interpreter
@@ -391,6 +395,7 @@ jobs:
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
+          maturin-version: v1.16.0
           rust-toolchain: "1.99"
           command: sdist
           args: --out dist
@@ -491,6 +496,7 @@ jobs:
       - name: Publish to PyPI
         uses: PyO3/maturin-action@v1
         with:
+          maturin-version: v1.16.0
           command: upload
           args: --non-interactive --skip-existing dist/*
         env:
